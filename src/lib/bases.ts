@@ -489,6 +489,13 @@ function evalExpr(expr: Expr, ctx: EvalContext): unknown {
       }
       const ln = getNumericValue(left);
       const rn = getNumericValue(right);
+      if (typeof left === 'number' || typeof right === 'number') {
+        if (ln === null || rn === null) return false;
+        if (expr.op === '<') return ln < rn;
+        if (expr.op === '<=') return ln <= rn;
+        if (expr.op === '>') return ln > rn;
+        if (expr.op === '>=') return ln >= rn;
+      }
       if (ln !== null && rn !== null) {
         if (expr.op === '<') return ln < rn;
         if (expr.op === '<=') return ln <= rn;
