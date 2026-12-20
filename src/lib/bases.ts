@@ -986,6 +986,28 @@ export const DEFAULT_RATED_BASE = `views:
         direction: DESC
 `;
 
+/** Extracts folder scopes from a Base definition (e.g. `file.inFolder("Resources/Books")`, `file.folder == "Events"`) so Browser Mode only scans the needed folders. */
+export function extractBaseFolders(base: BaseDefinition): string[] {
+  const folders = new Set<string>();
+  const scan = (node: unknown) => {
+    if (!node) return;
+    if (typeof node === 'string') {
+      const inFolderRe = /file\.inFolder\(\s*["']([^"']+)["']\s*\)/g;
+      let m: RegExpExecArray | null;
+      while ((m = inFolderRe.exec(node)) !== null) folders.add(m[1].replace(/^\/+|\/+$/g, ''));
+      const eqFolderRe = /file\.folder\s*==\s*["']([^"']+)["']/g;
+      while ((m = eqFolderRe.exec(node)) !== null) folders.add(m[1].replace(/^\/+|\/+$/g, ''));
+    } else if (Array.isArray(node)) {
+      for (const item of node) scan(item);
+    } else if (typeof node === 'object') {
+      for (const val of Object.values(node as Record<string, unknown>)) scan(val);
+    }
+  };
+  scan(base.filters);
+  for (const v of base.views) scan(v.filters);
+  return Array.from(folders);
+}
+
 /** Builds the combined Clippings views (Unread, All, Rated) just like Leaf Reader. */
 export function buildClippingsBaseDefinition(
   clippingsBaseSource?: string | null,

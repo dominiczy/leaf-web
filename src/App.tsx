@@ -33,6 +33,7 @@ import {
   parseMarkdownNote,
   patchFrontmatter,
 } from './lib/frontmatter';
+import { extractBaseFolders, parseBaseFile } from './lib/bases';
 import { buildNoteHref } from './lib/markdown';
 import { formatLocalDate, toggleTaskAtLine } from './lib/tasks';
 import { BrowserFSAdapter } from './lib/storage/browserAdapter';
@@ -98,6 +99,7 @@ export function App() {
   const [notesByPath, setNotesByPath] = useState<Map<string, NoteMetadata>>(new Map());
   const [clippingsIndexing, setClippingsIndexing] = useState({ active: false, done: 0, total: 0 });
   const [vaultIndexing, setVaultIndexing] = useState({ active: false, done: 0, total: 0 });
+  const [vaultScanning, setVaultScanning] = useState(false);
 
   // Active document state
   const [activePath, setActivePath] = useState<string | null>(null);
@@ -129,6 +131,10 @@ export function App() {
   const saveTimerRef = useRef<number | null>(null);
   const progressTimerRef = useRef<number | null>(null);
   const indexAbortRef = useRef<AbortController | null>(null);
+  const clippingsAbortRef = useRef<AbortController | null>(null);
+  const loadedDirsRef = useRef<Set<string>>(new Set());
+  const clippingsLoadedRef = useRef<boolean>(false);
+  const bootedRef = useRef<boolean>(false);
 
   // Apply theme attribute to root
   useEffect(() => {
@@ -200,6 +206,113 @@ export function App() {
     [entries],
   );
 
+  // Merge a single directory's entries into state (Browsidian lazy-folder pattern)
+  const ensureDirLoaded = useCallback(
+    async (dirPath: string, vaultAdapter?: VaultAdapter): Promise<VaultEntry[]> => {
+      const activeAdapter = vaultAdapter ?? adapter;
+      if (!activeAdapter?.listDir) return [];
+      const clean = dirPath.replace(/^\/+|\/+$/g, '');
+      if (loadedDirsRef.current.has(clean)) return [];
+      loadedDirsRef.current.add(clean);
+      try {
+        const children = await activeAdapter.listDir(clean);
+        setEntries((prev) => {
+          const map = new Map(prev.map((e) => [e.path, e]));
+          // Ensure parent folder nodes exist if loading a nested path directly
+          if (clean) {
+            const parts = clean.split('/');
+            let built = '';
+            for (const part of parts) {
+              const parent = built;
+              built = built ? `${built}/${part}` : part;
+              if (!map.has(built)) {
+                map.set(built, {
+                  path: built,
+                  name: part,
+                  basename: part,
+                  folder: parent,
+                  ext: '',
+                  isDir: true,
+                  ctime: 0,
+                  mtime: 0,
+                  size: 0,
+                });
+              }
+            }
+          }
+          for (const c of children) map.set(c.path, c);
+          return Array.from(map.values());
+        });
+        return children;
+      } catch {
+        loadedDirsRef.current.delete(clean);
+        return [];
+      }
+    },
+    [adapter],
+  );
+
+  // Gently index a specific list of folders in Browser Mode (never blocks or crawls attachments/Chats)
+  const indexFoldersInBrowser = useCallback(
+    async (folders: string[], vaultAdapter?: VaultAdapter) => {
+      const activeAdapter = vaultAdapter ?? adapter;
+      if (!activeAdapter || activeAdapter.mode !== 'browser' || !activeAdapter.listFolderRecursive) {
+        return;
+      }
+      indexAbortRef.current?.abort();
+      const controller = new AbortController();
+      indexAbortRef.current = controller;
+
+      setVaultIndexing({ active: true, done: 0, total: 0 });
+      try {
+        const discovered: VaultEntry[] = [];
+        for (const folder of folders) {
+          if (controller.signal.aborted) return;
+          const items = await activeAdapter.listFolderRecursive(folder, {
+            maxDepth: 3,
+            signal: controller.signal,
+          });
+          discovered.push(...items);
+        }
+        if (controller.signal.aborted) return;
+
+        // Merge discovered entries into tree state
+        if (discovered.length > 0) {
+          setEntries((prev) => {
+            const map = new Map(prev.map((e) => [e.path, e]));
+            for (const item of discovered) map.set(item.path, item);
+            return Array.from(map.values());
+          });
+        }
+
+        const mdEntries = discovered.filter((e) => !e.isDir && e.ext === 'md');
+        const indexed = await activeAdapter.indexNotes(mdEntries, {
+          signal: controller.signal,
+          onProgress: (done, total, partial) => {
+            setVaultIndexing({ active: done < total, done, total });
+            setNotesByPath((prev) => {
+              const next = new Map(prev);
+              for (const n of partial) next.set(n.path, n);
+              return next;
+            });
+          },
+        });
+        if (!controller.signal.aborted) {
+          setNotesByPath((prev) => {
+            const next = new Map(prev);
+            for (const n of indexed) next.set(n.path, n);
+            return next;
+          });
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setVaultIndexing((s) => ({ ...s, active: false }));
+        }
+      }
+    },
+    [adapter],
+  );
+
   // Open any file path in the active vault
   const openPath = useCallback(
     async (
@@ -232,7 +345,6 @@ export function App() {
         }
       }
 
-      // Close mobile sidebar drawer on selection
       if (window.innerWidth < 900) setSidebarOpen(false);
 
       const ext = path.split('.').pop()?.toLowerCase() ?? '';
@@ -258,7 +370,6 @@ export function App() {
         setActiveMtime(res.mtime);
         setRecentPaths(recordRecentPath(activeAdapter.vaultId, path));
 
-        // Keep metadata index fresh for the opened markdown file
         if (ext === 'md') {
           const parts = path.split('/');
           const name = parts[parts.length - 1];
@@ -281,6 +392,13 @@ export function App() {
             return next;
           });
           activeAdapter.updateCachedNote?.(meta);
+        } else if (ext === 'base' && activeAdapter.mode === 'browser') {
+          // For scoped Bases in Browser Mode, gently index ONLY the folders referenced in the .base file!
+          const def = parseBaseFile(res.content);
+          const scopedFolders = extractBaseFolders(def);
+          if (scopedFolders.length > 0) {
+            void indexFoldersInBrowser(scopedFolders, activeAdapter);
+          }
         }
       } catch (err) {
         setDocError(err instanceof Error ? err.message : 'Failed to read file.');
@@ -288,10 +406,10 @@ export function App() {
         setDocLoading(false);
       }
     },
-    [adapter],
+    [adapter, indexFoldersInBrowser],
   );
 
-  // Open or create a daily note for YYYY-MM-DD (or "today")
+  // Open or create a daily note for YYYY-MM-DD (or "today") — works directly by path with zero crawl!
   const openDailyDate = useCallback(
     async (
       rawDate: string,
@@ -309,194 +427,278 @@ export function App() {
       const dateStr =
         rawDate.toLowerCase() === 'today' ? formatLocalDate(new Date()) : rawDate;
       const targetPath = buildDailyDatePath(dateStr, activeEntries, activeCfg);
-      const exists = activeEntries.some(
-        (e) => !e.isDir && e.path.toLowerCase() === targetPath.toLowerCase(),
-      );
 
-      if (exists) {
+      // Try reading directly first (works immediately in Browser Mode without listing the folder!)
+      try {
+        await activeAdapter.readFile(targetPath);
         await openPath(targetPath, { vaultAdapter: activeAdapter });
         return;
+      } catch {
+        // File does not exist yet — create from template below
       }
 
-      // Create daily note from Obsidian's configured template if available
       let initialContent = `---\ntype: daily\n---\n\n# ${dateStr}\n\n`;
       if (activeCfg.template) {
-        const tplResolved = resolveVaultTarget(activeCfg.template, activeEntries);
-        if (tplResolved.path) {
+        const tplCandidates = [
+          activeCfg.template.endsWith('.md') ? activeCfg.template : `${activeCfg.template}.md`,
+          activeCfg.template,
+        ];
+        for (const cand of tplCandidates) {
           try {
-            const tpl = await activeAdapter.readFile(tplResolved.path);
+            const tpl = await activeAdapter.readFile(cand);
             initialContent = tpl.content
               .replace(/\{\{date(?::[^}]*)?\}\}/g, dateStr)
               .replace(/\{\{title\}\}/g, dateStr);
+            break;
           } catch {
-            // fallback to default daily content
+            // try next candidate
           }
         }
       }
 
       try {
         await activeAdapter.createFile(targetPath, initialContent);
-        const refreshed = await activeAdapter.listEntries();
-        setEntries(refreshed);
+        const folder = targetPath.includes('/')
+          ? targetPath.slice(0, targetPath.lastIndexOf('/'))
+          : '';
+        loadedDirsRef.current.delete(folder);
+        if (activeAdapter.listDir) {
+          await ensureDirLoaded(folder, activeAdapter);
+        } else {
+          setEntries(await activeAdapter.listEntries());
+        }
         await openPath(targetPath, { vaultAdapter: activeAdapter });
       } catch (err) {
         setDocError(err instanceof Error ? err.message : 'Could not create daily note.');
       }
     },
-    [adapter, entries, dailyConfig, openPath],
+    [adapter, entries, dailyConfig, openPath, ensureDirLoaded],
   );
 
-  // Load vault contents & run 2-stage indexing (Clippings first for instant UX, then full vault for Bases + Tasks)
-  const activateVault = useCallback(
-    async (nextAdapter: VaultAdapter) => {
-      indexAbortRef.current?.abort();
+  // On-demand Clippings loader for Browser Mode (indexes ONLY Resources/Clippings, matching Leaf Reader)
+  const loadClippingsInBrowser = useCallback(
+    async (vaultAdapter: VaultAdapter) => {
+      if (vaultAdapter.mode !== 'browser' || clippingsLoadedRef.current) return;
+      clippingsLoadedRef.current = true;
+
+      clippingsAbortRef.current?.abort();
       const controller = new AbortController();
-      indexAbortRef.current = controller;
+      clippingsAbortRef.current = controller;
 
-      setAdapter(nextAdapter);
-      setShowVaultPicker(false);
-      setPickerError(null);
-      setNotesByPath(new Map());
-      setProgressMap(loadProgressMap(nextAdapter.vaultId));
-      setRecentPaths(loadRecentPaths(nextAdapter.vaultId));
-
-      const [vaultEntries, typesMap, dailyCfg] = await Promise.all([
-        nextAdapter.listEntries(),
-        nextAdapter.readPropertyTypes(),
-        nextAdapter.readDailyNotesConfig(),
-      ]);
-      if (controller.signal.aborted) return;
-
-      setEntries(vaultEntries);
-      setPropertyTypes(typesMap);
-      setDailyConfig(dailyCfg);
-
-      // Load Clippings.base & Rated.base if present
-      const layout = detectClippingsLayout(vaultEntries);
+      // Read Clippings.base and Rated.base directly by path (0 directory crawl!)
       const [clipBase, ratedBase] = await Promise.all([
-        layout.clippingsBasePath
-          ? nextAdapter.readFile(layout.clippingsBasePath).then((r) => r.content).catch(() => null)
-          : Promise.resolve(null),
-        layout.ratedBasePath
-          ? nextAdapter.readFile(layout.ratedBasePath).then((r) => r.content).catch(() => null)
-          : Promise.resolve(null),
+        vaultAdapter
+          .readFile('Areas/Tasks/Clippings.base')
+          .then((r) => r.content)
+          .catch(() =>
+            vaultAdapter
+              .readFile('Clippings.base')
+              .then((r) => r.content)
+              .catch(() => null),
+          ),
+        vaultAdapter
+          .readFile('Rated.base')
+          .then((r) => r.content)
+          .catch(() => null),
       ]);
       if (controller.signal.aborted) return;
       setClippingsBaseSource(clipBase);
       setRatedBaseSource(ratedBase);
 
-      // Decide initial document from URL (?note= / ?target= / ?daily=) or Home.md
-      const intent = parseUrlIntent();
-      if (intent.daily) {
-        await openDailyDate(intent.daily, {
-          vaultAdapter: nextAdapter,
-          vaultEntries,
-          config: dailyCfg,
-        });
-      } else if (intent.note) {
-        await openPath(intent.note, {
-          heading: intent.heading,
-          pushUrl: false,
-          vaultAdapter: nextAdapter,
-        });
-      } else if (intent.target) {
-        const resolved = resolveVaultTarget(intent.target, vaultEntries);
-        if (resolved.path) {
-          await openPath(resolved.path, {
-            heading: resolved.heading,
-            pushUrl: true,
-            vaultAdapter: nextAdapter,
-          });
-        }
-      } else {
-        const home = vaultEntries.find((e) => !e.isDir && e.path.toLowerCase() === 'home.md');
-        const fallback =
-          home ?? vaultEntries.find((e) => !e.isDir && e.ext === 'md');
-        if (fallback) {
-          await openPath(fallback.path, { pushUrl: false, vaultAdapter: nextAdapter });
-        }
-      }
-
-      // Stage 1: Index Clippings folder first so Clippings pane is ready immediately
-      if (layout.clippingsFolder) {
-        setClippingsIndexing({ active: true, done: 0, total: 0 });
-        try {
-          const clipIndexed = await nextAdapter.indexNotes(vaultEntries, {
-            folderPrefix: layout.clippingsFolder,
-            signal: controller.signal,
-            onProgress: (done, total, partial) => {
-              setClippingsIndexing({ active: done < total, done, total });
-              setNotesByPath((prev) => {
-                const next = new Map(prev);
-                for (const n of partial) next.set(n.path, n);
-                return next;
-              });
-            },
-          });
-          if (!controller.signal.aborted) {
+      // List ONLY Resources/Clippings (1 single folder!)
+      setClippingsIndexing({ active: true, done: 0, total: 0 });
+      try {
+        const clipFiles = await ensureDirLoaded('Resources/Clippings', vaultAdapter);
+        if (controller.signal.aborted) return;
+        const mdFiles = clipFiles.filter((e) => !e.isDir && e.ext === 'md');
+        const indexed = await vaultAdapter.indexNotes(mdFiles, {
+          signal: controller.signal,
+          onProgress: (done, total, partial) => {
+            setClippingsIndexing({ active: done < total, done, total });
             setNotesByPath((prev) => {
               const next = new Map(prev);
-              for (const n of clipIndexed) next.set(n.path, n);
+              for (const n of partial) next.set(n.path, n);
               return next;
             });
-          }
-        } finally {
-          if (!controller.signal.aborted) {
-            setClippingsIndexing((s) => ({ ...s, active: false }));
-          }
+          },
+        });
+        if (!controller.signal.aborted) {
+          setNotesByPath((prev) => {
+            const next = new Map(prev);
+            for (const n of indexed) next.set(n.path, n);
+            return next;
+          });
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setClippingsIndexing((s) => ({ ...s, active: false }));
         }
       }
+    },
+    [ensureDirLoaded],
+  );
 
-      // Stage 2: Full-vault index for all Bases and Obsidian Tasks blocks
-      if (!controller.signal.aborted) {
+  // Activate vault: Browsidian-instant root load in Browser Mode; full fast index in Server/Demo Mode
+  const activateVault = useCallback(
+    async (nextAdapter: VaultAdapter) => {
+      indexAbortRef.current?.abort();
+      clippingsAbortRef.current?.abort();
+      const controller = new AbortController();
+      indexAbortRef.current = controller;
+      loadedDirsRef.current = new Set(['']);
+      clippingsLoadedRef.current = false;
+
+      setAdapter(nextAdapter);
+      setShowVaultPicker(false);
+      setPickerError(null);
+      setNotesByPath(new Map());
+      setEntries([]);
+      setVaultScanning(true);
+      setProgressMap(loadProgressMap(nextAdapter.vaultId));
+      setRecentPaths(loadRecentPaths(nextAdapter.vaultId));
+
+      try {
+        // 1. Fast initial load: root dir (1 call in Browser Mode!) + Obsidian config + cached notes
+        const [initialEntries, typesMap, dailyCfg, cachedNotes] = await Promise.all([
+          nextAdapter.listEntries(),
+          nextAdapter.readPropertyTypes(),
+          nextAdapter.readDailyNotesConfig(),
+          nextAdapter.loadCachedNotes ? nextAdapter.loadCachedNotes() : Promise.resolve([]),
+        ]);
+        if (controller.signal.aborted) return;
+
+        setEntries(initialEntries);
+        setPropertyTypes(typesMap);
+        setDailyConfig(dailyCfg);
+        setVaultScanning(false);
+
+        if (cachedNotes.length > 0) {
+          setNotesByPath(new Map(cachedNotes.map((n) => [n.path, n])));
+        }
+
+        // 2. Open initial document IMMEDIATELY (URL ?note= / ?daily= / ?target= or Home.md)
+        const intent = parseUrlIntent();
+        if (intent.daily) {
+          void openDailyDate(intent.daily, {
+            vaultAdapter: nextAdapter,
+            vaultEntries: initialEntries,
+            config: dailyCfg,
+          });
+        } else if (intent.note) {
+          void openPath(intent.note, {
+            heading: intent.heading,
+            pushUrl: false,
+            vaultAdapter: nextAdapter,
+          });
+        } else if (intent.target) {
+          const resolved = resolveVaultTarget(intent.target, initialEntries);
+          if (resolved.path) {
+            void openPath(resolved.path, {
+              heading: resolved.heading,
+              pushUrl: true,
+              vaultAdapter: nextAdapter,
+            });
+          } else {
+            const direct = intent.target.endsWith('.md') || intent.target.endsWith('.base')
+              ? intent.target
+              : `${intent.target}.md`;
+            void openPath(direct, {
+              heading: intent.heading,
+              pushUrl: true,
+              vaultAdapter: nextAdapter,
+            });
+          }
+        } else {
+          const home = initialEntries.find(
+            (e) => !e.isDir && e.path.toLowerCase() === 'home.md',
+          );
+          const fallback =
+            home ?? initialEntries.find((e) => !e.isDir && e.ext === 'md');
+          if (fallback) {
+            void openPath(fallback.path, { pushUrl: false, vaultAdapter: nextAdapter });
+          }
+        }
+
+        // 3. In Browser Mode, DO NOT crawl the whole vault!
+        //    Clippings, folders, calendar, Bases, and Tasks load strictly on demand.
+        if (nextAdapter.mode === 'browser') {
+          return;
+        }
+
+        // 4. Server Mode & Demo Mode: fast full-vault Clippings + Bases + Tasks index
+        const layout = detectClippingsLayout(initialEntries);
+        const [clipBase, ratedBase] = await Promise.all([
+          layout.clippingsBasePath
+            ? nextAdapter.readFile(layout.clippingsBasePath).then((r) => r.content).catch(() => null)
+            : Promise.resolve(null),
+          layout.ratedBasePath
+            ? nextAdapter.readFile(layout.ratedBasePath).then((r) => r.content).catch(() => null)
+            : Promise.resolve(null),
+        ]);
+        if (controller.signal.aborted) return;
+        setClippingsBaseSource(clipBase);
+        setRatedBaseSource(ratedBase);
+
         setVaultIndexing({ active: true, done: 0, total: 0 });
         try {
-          const allIndexed = await nextAdapter.indexNotes(vaultEntries, {
+          const allIndexed = await nextAdapter.indexNotes(initialEntries, {
             signal: controller.signal,
             onProgress: (done, total, partial) => {
               setVaultIndexing({ active: done < total, done, total });
-              if (done === total) {
-                setNotesByPath((prev) => {
-                  const next = new Map(prev);
-                  for (const n of partial) next.set(n.path, n);
-                  return next;
-                });
-              }
+              setNotesByPath(new Map(partial.map((n) => [n.path, n])));
             },
           });
           if (!controller.signal.aborted) {
-            setNotesByPath((prev) => {
-              const next = new Map(prev);
-              for (const n of allIndexed) next.set(n.path, n);
-              return next;
-            });
+            setNotesByPath(new Map(allIndexed.map((n) => [n.path, n])));
           }
         } finally {
           if (!controller.signal.aborted) {
             setVaultIndexing((s) => ({ ...s, active: false }));
           }
         }
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setVaultScanning(false);
+          setDocError(err instanceof Error ? err.message : 'Failed to open vault.');
+        }
       }
     },
     [openDailyDate, openPath],
   );
 
-  // Boot sequence: Server Mode -> Auto-restored Browser FS Handle (enables Cmd+Click new tabs!) -> Demo / Picker
+  const activateVaultRef = useRef(activateVault);
+  activateVaultRef.current = activateVault;
+  const loadClippingsRef = useRef(loadClippingsInBrowser);
+  loadClippingsRef.current = loadClippingsInBrowser;
+  const ensureDirRef = useRef(ensureDirLoaded);
+  ensureDirRef.current = ensureDirLoaded;
+
+  // Trigger lazy Clippings or Bases discovery when switching tabs in Browser Mode
   useEffect(() => {
-    let cancelled = false;
+    if (!adapter || adapter.mode !== 'browser') return;
+    if (sidebarTab === 'clippings') {
+      void loadClippingsRef.current(adapter);
+    } else if (sidebarTab === 'bases') {
+      void ensureDirRef.current('Areas/Tasks', adapter);
+      void ensureDirRef.current('Events', adapter);
+    }
+  }, [adapter, sidebarTab]);
+
+  // Boot sequence (runs strictly ONCE): Server Mode -> Auto-restored Browser FS Handle -> Demo / Picker
+  useEffect(() => {
+    if (bootedRef.current) return;
+    bootedRef.current = true;
     (async () => {
       // 1. Check Server Mode
       const serverCfg = await probeServerConfig();
-      if (cancelled) return;
       if (serverCfg) {
-        await activateVault(new ServerAdapter(serverCfg));
+        await activateVaultRef.current(new ServerAdapter(serverCfg));
         setBooting(false);
         return;
       }
 
       // 2. Check saved Browser FS handle (if permission already granted in this session, auto-connect!)
       const handle = await loadDirectoryHandle();
-      if (cancelled) return;
       if (handle) {
         setSavedHandle(handle);
         const h = handle as FileSystemDirectoryHandle & {
@@ -504,7 +706,7 @@ export function App() {
         };
         try {
           if (h.queryPermission && (await h.queryPermission({ mode: 'readwrite' })) === 'granted') {
-            await activateVault(new BrowserFSAdapter(handle));
+            await activateVaultRef.current(new BrowserFSAdapter(handle));
             setBooting(false);
             return;
           }
@@ -515,17 +717,14 @@ export function App() {
 
       // 3. If user was in Demo mode in this browser session (e.g. Cmd+Clicked a link in Demo Mode), restore Demo!
       if (sessionStorage.getItem('leaf-web:mode') === 'demo') {
-        await activateVault(new DemoAdapter());
+        await activateVaultRef.current(new DemoAdapter());
         setBooting(false);
         return;
       }
 
       setBooting(false);
     })();
-    return () => {
-      cancelled = true;
-    };
-  }, [activateVault]);
+  }, []);
 
   // Handle browser Back/Forward buttons
   useEffect(() => {
@@ -805,18 +1004,47 @@ export function App() {
   );
 
   const handleNavigateWikilink = useCallback(
-    (rawTarget: string) => {
+    async (rawTarget: string) => {
       const currentFolder = activePath?.includes('/')
         ? activePath.slice(0, activePath.lastIndexOf('/'))
         : '';
       const resolved = resolveVaultTarget(rawTarget, entries, currentFolder);
       if (resolved.path) {
-        void openPath(resolved.path, { heading: resolved.heading });
-      } else {
-        setDocError(`Could not find note “${rawTarget}” in this vault.`);
+        await openPath(resolved.path, { heading: resolved.heading });
+        return;
       }
+
+      // In lazy Browser Mode, probe likely paths directly by handle without crawling the vault
+      if (adapter) {
+        const [targetPart, headingPart] = rawTarget.split('#');
+        const clean = targetPart.trim().replace(/^\/+/, '');
+        const hasExt = /\.[a-z0-9]{1,8}$/i.test(clean);
+        const withExt = hasExt ? clean : `${clean}.md`;
+        const candidates = [
+          withExt,
+          currentFolder ? `${currentFolder}/${withExt}` : '',
+          `Areas/Tasks/${withExt}`,
+          `Projects/${withExt}`,
+          `Events/${withExt}`,
+          `Resources/Clippings/${withExt}`,
+          `Areas/${withExt}`,
+          `Areas/Journal/${withExt}`,
+        ].filter(Boolean);
+
+        for (const cand of candidates) {
+          try {
+            await adapter.readFile(cand);
+            await openPath(cand, { heading: headingPart?.trim() || null });
+            return;
+          } catch {
+            // try next candidate
+          }
+        }
+      }
+
+      setDocError(`Could not find note “${rawTarget}” in this vault.`);
     },
-    [activePath, entries, openPath],
+    [activePath, entries, adapter, openPath],
   );
 
   const handleScrollProgress = useCallback(
@@ -898,6 +1126,7 @@ export function App() {
             entries={entries}
             dailyConfig={dailyConfig}
             activePath={activePath}
+            onOpenCalendar={(folder) => void ensureDirLoaded(folder)}
             onOpenDailyDate={(d) => void openDailyDate(d)}
             onOpenPath={(p) => void openPath(p)}
           />
@@ -1079,7 +1308,11 @@ export function App() {
               <FileTreePane
                 entries={entries}
                 activePath={activePath}
+                scanning={vaultScanning}
                 onSelectFile={(p) => void openPath(p)}
+                onExpandFolder={(dirPath) => {
+                  void ensureDirLoaded(dirPath);
+                }}
                 onCreateFile={async (newPath) => {
                   const title = newPath.split('/').pop()?.replace(/\.md$/i, '') ?? 'Untitled';
                   await adapter.createFile(newPath, `# ${title}\n\n`);
@@ -1213,8 +1446,28 @@ export function App() {
               allNotes={allNotes}
               entries={entries}
               indexing={vaultIndexing}
+              onIndexVault={
+                adapter.mode === 'browser'
+                  ? () => {
+                      const def = parseBaseFile(activeContent);
+                      const scoped = extractBaseFolders(def);
+                      const folders =
+                        scoped.length > 0
+                          ? scoped
+                          : [
+                              'Resources/Clippings',
+                              'Projects',
+                              'Events',
+                              'Areas/Journal',
+                              'Areas/Triage',
+                              'Areas/Tasks',
+                            ];
+                      void indexFoldersInBrowser(folders);
+                    }
+                  : undefined
+              }
               onSelectNote={(p) => void openPath(p)}
-              onNavigateWikilink={handleNavigateWikilink}
+              onNavigateWikilink={(t) => void handleNavigateWikilink(t)}
               onOpenProperties={(n) => void handleOpenPropertiesForPath(n.path, n.name)}
               onSaveBaseSource={async (nextYaml) => {
                 await commitSave(activePath, nextYaml, activeMtime);
@@ -1247,10 +1500,23 @@ export function App() {
               onToggleUnread={(note) => void handleToggleUnread(note)}
               onQuickRate={(r) => void handleQuickRate(r)}
               onRemoveTag={(tag) => void handleRemoveTag(activePath, tag)}
-              onNavigateWikilink={handleNavigateWikilink}
+              onNavigateWikilink={(t) => void handleNavigateWikilink(t)}
               onNavigatePath={(p, h) => void openPath(p, { heading: h })}
               onOpenDailyDate={(d) => void openDailyDate(d)}
               onToggleVaultTask={handleToggleVaultTask}
+              onScanTasks={
+                adapter.mode === 'browser'
+                  ? () => {
+                      void indexFoldersInBrowser([
+                        'Areas/Journal',
+                        'Areas/Triage',
+                        'Projects',
+                        'Events',
+                        'Areas/Tasks',
+                      ]);
+                    }
+                  : undefined
+              }
               onScrollProgress={handleScrollProgress}
             />
           ) : isImageDoc && activeAssetUrl ? (

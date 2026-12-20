@@ -58,6 +58,7 @@ interface NoteReaderProps {
   onNavigatePath: (path: string, heading?: string | null) => void;
   onOpenDailyDate: (dateStr: string) => void;
   onToggleVaultTask: (task: VaultTask) => Promise<void>;
+  onScanTasks?: () => void;
   onScrollProgress: (percent: number, scrollTop: number) => void;
 }
 
@@ -82,6 +83,7 @@ export function NoteReader({
   onNavigatePath,
   onOpenDailyDate,
   onToggleVaultTask,
+  onScanTasks,
   onScrollProgress,
 }: NoteReaderProps) {
   const [editing, setEditing] = useState(false);
@@ -495,6 +497,7 @@ export function NoteReader({
                     allTasks={allTasks}
                     indexing={tasksIndexing}
                     entries={entries}
+                    onScanTasks={onScanTasks}
                     onToggleTask={onToggleVaultTask}
                     onNavigatePath={onNavigatePath}
                     onNavigateWikilink={onNavigateWikilink}

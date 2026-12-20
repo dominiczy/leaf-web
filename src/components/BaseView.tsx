@@ -29,6 +29,7 @@ interface BaseViewProps {
   allNotes: NoteMetadata[];
   entries: VaultEntry[];
   indexing: { active: boolean; done: number; total: number };
+  onIndexVault?: () => void;
   onSelectNote: (path: string) => void;
   onNavigateWikilink: (target: string) => void;
   onOpenProperties: (note: NoteMetadata) => void;
@@ -139,6 +140,7 @@ export function BaseView({
   allNotes,
   entries,
   indexing,
+  onIndexVault,
   onSelectNote,
   onNavigateWikilink,
   onOpenProperties,
@@ -272,6 +274,16 @@ export function BaseView({
                 ? `Indexing ${indexing.done}/${indexing.total}…`
                 : `${rows.length} ${rows.length === 1 ? 'note' : 'notes'}`}
             </span>
+            {onIndexVault && !indexing.active && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs"
+                onClick={onIndexVault}
+                title="Refresh notes for this Base"
+              >
+                Scan notes
+              </button>
+            )}
           </div>
         </div>
       </div>

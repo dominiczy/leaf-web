@@ -9,6 +9,7 @@ interface DailyCalendarProps {
   entries: VaultEntry[];
   dailyConfig: DailyNotesConfig;
   activePath: string | null;
+  onOpenCalendar?: (dailyFolder: string) => void;
   onOpenDailyDate: (dateStr: string) => void;
   onOpenPath: (path: string) => void;
 }
@@ -60,6 +61,7 @@ export function DailyCalendar({
   entries,
   dailyConfig,
   activePath,
+  onOpenCalendar,
   onOpenDailyDate,
   onOpenPath,
 }: DailyCalendarProps) {
@@ -197,7 +199,13 @@ export function DailyCalendar({
         className={`icon-btn ${open ? 'active' : ''}`}
         title="Past 7 days & Daily calendar"
         aria-label="Daily notes calendar"
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => {
+          const next = !open;
+          setOpen(next);
+          if (next && onOpenCalendar) {
+            onOpenCalendar(dailyFolder || 'Areas/Journal');
+          }
+        }}
       >
         <Calendar size={15} />
       </button>

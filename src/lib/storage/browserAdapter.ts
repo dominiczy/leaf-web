@@ -10,7 +10,8 @@ import type {
 import { buildNoteMetadata } from '../frontmatter';
 import { loadCachedIndex, saveCachedIndex } from './idb';
 
-const IGNORED_DIRS = new Set([
+const IGNORED_NAMES = new Set([
+  '.DS_Store',
   '.git',
   '.obsidian',
   '.trash',
@@ -21,7 +22,12 @@ const IGNORED_DIRS = new Set([
   '.claude',
 ]);
 
-function splitPath(filePath: string): { folder: string; name: string; basename: string; ext: string } {
+function splitPath(filePath: string): {
+  folder: string;
+  name: string;
+  basename: string;
+  ext: string;
+} {
   const clean = filePath.replace(/^\/+|\/+$/g, '');
   const idx = clean.lastIndexOf('/');
   const folder = idx >= 0 ? clean.slice(0, idx) : '';
@@ -32,6 +38,22 @@ function splitPath(filePath: string): { folder: string; name: string; basename: 
   return { folder, name, basename, ext };
 }
 
+function yieldToMain(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/**
+ * Browsidian-style File System Access API adapter.
+ *
+ * Crucial browser safety rules (learned from blamouche/browsidian & Leaf Reader):
+ * 1. NEVER retain thousands of FileSystemFileHandle/DirectoryHandle objects in memory
+ *    (each holds a Chromium IPC pipe). Resolve handles on demand via getDirHandleByPath /
+ *    getFileHandleByPath and let GC release them immediately.
+ * 2. NEVER crawl the entire vault on startup. List only the single directory requested
+ *    (`listDir("")` on boot, then `listDir(dir)` lazily on folder expand).
+ * 3. Read/index notes gently in small batches (concurrency 3, yielding between batches)
+ *    with IndexedDB (mtime, size) caching so repeat visits perform 0 file reads.
+ */
 export class BrowserFSAdapter implements VaultAdapter {
   readonly mode = 'browser' as const;
   readonly vaultName: string;
@@ -39,8 +61,6 @@ export class BrowserFSAdapter implements VaultAdapter {
   readonly canWrite = true;
 
   private root: FileSystemDirectoryHandle;
-  private fileHandles = new Map<string, FileSystemFileHandle>();
-  private dirHandles = new Map<string, FileSystemDirectoryHandle>();
   private assetUrls = new Map<string, string>();
   private memoryCache: Record<string, NoteMetadata> | null = null;
 
@@ -48,7 +68,6 @@ export class BrowserFSAdapter implements VaultAdapter {
     this.root = root;
     this.vaultName = root.name;
     this.vaultId = `fs:${root.name}`;
-    this.dirHandles.set('', root);
   }
 
   static isSupported(): boolean {
@@ -73,79 +92,116 @@ export class BrowserFSAdapter implements VaultAdapter {
     return false;
   }
 
-  async listEntries(): Promise<VaultEntry[]> {
-    this.fileHandles.clear();
-    this.dirHandles.clear();
-    this.dirHandles.set('', this.root);
-    const entries: VaultEntry[] = [];
+  private async getDirHandleByPath(
+    dirPath: string,
+    create = false,
+  ): Promise<FileSystemDirectoryHandle> {
+    const clean = dirPath.replace(/^\/+|\/+$/g, '');
+    let current = this.root;
+    if (!clean) return current;
+    for (const part of clean.split('/').filter(Boolean)) {
+      current = await current.getDirectoryHandle(part, { create });
+    }
+    return current;
+  }
 
-    const walk = async (dir: FileSystemDirectoryHandle, prefix: string) => {
-      const iterable = dir as FileSystemDirectoryHandle & {
-        entries(): AsyncIterableIterator<[string, FileSystemHandle]>;
-      };
-      for await (const [name, handle] of iterable.entries()) {
-        if (name.startsWith('.') || IGNORED_DIRS.has(name)) continue;
-        const fullPath = prefix ? `${prefix}/${name}` : name;
-        if (handle.kind === 'directory') {
-          const subDir = handle as FileSystemDirectoryHandle;
-          this.dirHandles.set(fullPath, subDir);
-          const { folder } = splitPath(fullPath);
-          entries.push({
-            path: fullPath,
-            name,
-            basename: name,
-            folder,
-            ext: '',
-            isDir: true,
-            ctime: 0,
-            mtime: 0,
-            size: 0,
-          });
-          await walk(subDir, fullPath);
-        } else {
-          const fileHandle = handle as FileSystemFileHandle;
-          this.fileHandles.set(fullPath, fileHandle);
-          const { folder, basename, ext } = splitPath(fullPath);
-          // Avoid calling getFile() on every attachment during initial tree scan;
-          // stat is fetched lazily during indexing or file read.
-          entries.push({
-            path: fullPath,
-            name,
-            basename,
-            folder,
-            ext,
-            isDir: false,
-            ctime: 0,
-            mtime: 0,
-            size: 0,
-          });
+  private async getFileHandleByPath(
+    filePath: string,
+    create = false,
+  ): Promise<FileSystemFileHandle> {
+    const parts = filePath.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
+    const fileName = parts.pop();
+    if (!fileName) throw new Error('Invalid file path');
+    const dir = await this.getDirHandleByPath(parts.join('/'), create);
+    return await dir.getFileHandle(fileName, { create });
+  }
+
+  /** Lists ONE directory only (exact Browsidian pattern — fast and never leaks handles). */
+  async listDir(dirPath: string): Promise<VaultEntry[]> {
+    const clean = dirPath.replace(/^\/+|\/+$/g, '');
+    const dirHandle = await this.getDirHandleByPath(clean, false);
+    const iterable = dirHandle as FileSystemDirectoryHandle & {
+      entries(): AsyncIterableIterator<[string, FileSystemHandle]>;
+    };
+    const entries: VaultEntry[] = [];
+    for await (const [name, handle] of iterable.entries()) {
+      if (!name || name.startsWith('.') || IGNORED_NAMES.has(name)) continue;
+      const fullPath = clean ? `${clean}/${name}` : name;
+      if (handle.kind === 'directory') {
+        entries.push({
+          path: fullPath,
+          name,
+          basename: name,
+          folder: clean,
+          ext: '',
+          isDir: true,
+          ctime: 0,
+          mtime: 0,
+          size: 0,
+        });
+      } else {
+        const { basename, ext } = splitPath(fullPath);
+        entries.push({
+          path: fullPath,
+          name,
+          basename,
+          folder: clean,
+          ext,
+          isDir: false,
+          ctime: 0,
+          mtime: 0,
+          size: 0,
+        });
+      }
+    }
+    return entries;
+  }
+
+  /**
+   * Lists ONLY root directory immediately (Browsidian-fast: 1 directory call).
+   * Subdirectories are loaded lazily on expand or scoped on demand.
+   */
+  async listEntries(): Promise<VaultEntry[]> {
+    return this.listDir('');
+  }
+
+  /**
+   * Gently lists `.md` and `.base` files inside specific folders (e.g. `Resources/Clippings`
+   * or `Areas/Journal`), skipping heavy folders like `attachments` and `Resources/Chats`.
+   */
+  async listFolderRecursive(
+    dirPath: string,
+    options?: { maxDepth?: number; signal?: AbortSignal; skipFolders?: Set<string> },
+  ): Promise<VaultEntry[]> {
+    const maxDepth = options?.maxDepth ?? 3;
+    const skip = options?.skipFolders ?? new Set(['attachments', 'resources/chats']);
+    const collected: VaultEntry[] = [];
+
+    const walk = async (cur: string, depth: number) => {
+      if (options?.signal?.aborted) return;
+      let children: VaultEntry[];
+      try {
+        children = await this.listDir(cur);
+      } catch {
+        return;
+      }
+      for (const child of children) {
+        if (options?.signal?.aborted) return;
+        collected.push(child);
+        if (child.isDir && depth < maxDepth) {
+          if (skip.has(child.path.toLowerCase())) continue;
+          await yieldToMain();
+          await walk(child.path, depth + 1);
         }
       }
     };
 
-    await walk(this.root, '');
-    return entries;
-  }
-
-  private async resolveFileHandle(path: string, create = false): Promise<FileSystemFileHandle> {
-    if (!create) {
-      const cached = this.fileHandles.get(path);
-      if (cached) return cached;
-    }
-    const parts = path.split('/').filter(Boolean);
-    const fileName = parts.pop();
-    if (!fileName) throw new Error('Invalid file path');
-    let dir = this.root;
-    for (const part of parts) {
-      dir = await dir.getDirectoryHandle(part, { create });
-    }
-    const handle = await dir.getFileHandle(fileName, { create });
-    this.fileHandles.set(path, handle);
-    return handle;
+    await walk(dirPath.replace(/^\/+|\/+$/g, ''), 0);
+    return collected;
   }
 
   async readFile(path: string): Promise<FileReadResult> {
-    const handle = await this.resolveFileHandle(path, false);
+    const handle = await this.getFileHandleByPath(path, false);
     const file = await handle.getFile();
     const content = await file.text();
     return {
@@ -158,7 +214,7 @@ export class BrowserFSAdapter implements VaultAdapter {
   }
 
   async writeFile(path: string, content: string, expectedMtime?: number): Promise<WriteResult> {
-    const handle = await this.resolveFileHandle(path, false);
+    const handle = await this.getFileHandleByPath(path, false);
     if (expectedMtime !== undefined) {
       const current = await handle.getFile();
       if (Math.abs(current.lastModified - expectedMtime) > 1000) {
@@ -175,7 +231,7 @@ export class BrowserFSAdapter implements VaultAdapter {
   }
 
   async createFile(path: string, content = ''): Promise<WriteResult> {
-    const handle = await this.resolveFileHandle(path, true);
+    const handle = await this.getFileHandleByPath(path, true);
     const writable = await handle.createWritable();
     await writable.write(content);
     await writable.close();
@@ -184,14 +240,7 @@ export class BrowserFSAdapter implements VaultAdapter {
   }
 
   async createFolder(path: string): Promise<void> {
-    const parts = path.split('/').filter(Boolean);
-    let dir = this.root;
-    let built = '';
-    for (const part of parts) {
-      dir = await dir.getDirectoryHandle(part, { create: true });
-      built = built ? `${built}/${part}` : part;
-      this.dirHandles.set(built, dir);
-    }
+    await this.getDirHandleByPath(path, true);
   }
 
   async moveFile(fromPath: string, toPath: string): Promise<void> {
@@ -201,22 +250,18 @@ export class BrowserFSAdapter implements VaultAdapter {
   }
 
   async deleteFile(path: string): Promise<void> {
-    const parts = path.split('/').filter(Boolean);
+    const parts = path.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
     const fileName = parts.pop();
     if (!fileName) return;
-    let dir = this.root;
-    for (const part of parts) {
-      dir = await dir.getDirectoryHandle(part, { create: false });
-    }
+    const dir = await this.getDirHandleByPath(parts.join('/'), false);
     await dir.removeEntry(fileName);
-    this.fileHandles.delete(path);
   }
 
   async getAssetUrl(path: string): Promise<string | null> {
     const cached = this.assetUrls.get(path);
     if (cached) return cached;
     try {
-      const handle = await this.resolveFileHandle(path, false);
+      const handle = await this.getFileHandleByPath(path, false);
       const file = await handle.getFile();
       const url = URL.createObjectURL(file);
       this.assetUrls.set(path, url);
@@ -260,6 +305,17 @@ export class BrowserFSAdapter implements VaultAdapter {
     void saveCachedIndex(this.vaultId, this.memoryCache);
   }
 
+  async loadCachedNotes(): Promise<NoteMetadata[]> {
+    if (!this.memoryCache) {
+      this.memoryCache = await loadCachedIndex(this.vaultId);
+    }
+    return Object.values(this.memoryCache).filter((n) => Array.isArray(n.tasks));
+  }
+
+  /**
+   * Gently indexes a bounded set of Markdown notes (e.g. a single folder like Resources/Clippings)
+   * with low concurrency (3) + main-thread yields so the browser NEVER stalls.
+   */
   async indexNotes(
     entries: VaultEntry[],
     options?: {
@@ -280,59 +336,99 @@ export class BrowserFSAdapter implements VaultAdapter {
       return e.folder === prefix || e.folder.startsWith(`${prefix}/`);
     });
 
+    // Publish any cached notes immediately so the shelf populates right away
+    const preCached: NoteMetadata[] = [];
+    for (const entry of targets) {
+      const c = cache[entry.path];
+      if (c && Array.isArray(c.tasks)) preCached.push(c);
+    }
+    if (preCached.length > 0 && options?.onProgress && !options.signal?.aborted) {
+      options.onProgress(preCached.length, targets.length, preCached);
+    }
+
     const results: NoteMetadata[] = [];
     let dirty = false;
     let lastEmit = performance.now();
-    const CONCURRENCY = 16;
+    // Low concurrency (3) + yield between batches keeps Chromium's FS IPC responsive
+    const CONCURRENCY = 3;
 
-    for (let i = 0; i < targets.length; i += CONCURRENCY) {
-      if (options?.signal?.aborted) break;
-      const chunk = targets.slice(i, i + CONCURRENCY);
-      const batch = await Promise.all(
-        chunk.map(async (entry): Promise<NoteMetadata> => {
-          try {
-            const handle = await this.resolveFileHandle(entry.path, false);
-            const file = await handle.getFile();
-            const mtime = file.lastModified;
-            const size = file.size;
-            const cached = cache[entry.path];
-            if (cached && cached.mtime === mtime && cached.size === size && Array.isArray(cached.tasks)) {
-              return cached;
+    try {
+      for (let i = 0; i < targets.length; i += CONCURRENCY) {
+        if (options?.signal?.aborted) break;
+        const chunk = targets.slice(i, i + CONCURRENCY);
+        const batch = await Promise.all(
+          chunk.map(async (entry): Promise<NoteMetadata> => {
+            try {
+              const handle = await this.getFileHandleByPath(entry.path, false);
+              const file = await handle.getFile();
+              const mtime = file.lastModified;
+              const size = file.size;
+              const cached = cache[entry.path];
+              if (
+                cached &&
+                cached.mtime === mtime &&
+                cached.size === size &&
+                Array.isArray(cached.tasks)
+              ) {
+                return cached;
+              }
+              // Guard against multi-megabyte generated files stalling the renderer
+              if (size > 2 * 1024 * 1024) {
+                const meta: NoteMetadata = {
+                  ...entry,
+                  ctime: mtime,
+                  mtime,
+                  size,
+                  properties: {},
+                  tags: [],
+                  propertyTags: [],
+                  inlineTags: [],
+                  links: [],
+                  tasks: [],
+                  title: entry.basename,
+                  created: '',
+                };
+                cache[entry.path] = meta;
+                dirty = true;
+                return meta;
+              }
+              const text = await file.text();
+              const meta = buildNoteMetadata(
+                { ...entry, ctime: mtime, mtime, size },
+                text,
+              );
+              cache[entry.path] = meta;
+              dirty = true;
+              return meta;
+            } catch {
+              return {
+                ...entry,
+                properties: {},
+                tags: [],
+                propertyTags: [],
+                inlineTags: [],
+                links: [],
+                tasks: [],
+                title: entry.basename,
+                created: '',
+                problem: 'Cannot read file',
+              };
             }
-            const text = await file.text();
-            const meta = buildNoteMetadata(
-              { ...entry, ctime: mtime, mtime, size },
-              text,
-            );
-            cache[entry.path] = meta;
-            dirty = true;
-            return meta;
-          } catch {
-            return {
-              ...entry,
-              properties: {},
-              tags: [],
-              propertyTags: [],
-              inlineTags: [],
-              links: [],
-              tasks: [],
-              title: entry.basename,
-              created: '',
-              problem: 'Cannot read file',
-            };
-          }
-        }),
-      );
-      results.push(...batch);
-      const now = performance.now();
-      if (options?.onProgress && (now - lastEmit > 200 || results.length === targets.length)) {
-        lastEmit = now;
-        options.onProgress(results.length, targets.length, [...results]);
+          }),
+        );
+        results.push(...batch);
+        await yieldToMain();
+        const now = performance.now();
+        if (options?.onProgress && (now - lastEmit > 350 || results.length === targets.length)) {
+          lastEmit = now;
+          options.onProgress(results.length, targets.length, [...results]);
+        }
       }
-    }
-
-    if (dirty) {
-      await saveCachedIndex(this.vaultId, cache);
+    } finally {
+      // Save completed work even if aborted (Leaf Reader pattern)
+      if (dirty) {
+        void saveCachedIndex(this.vaultId, cache);
+      }
     }
     return results;
   }

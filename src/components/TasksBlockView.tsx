@@ -14,6 +14,7 @@ interface TasksBlockViewProps {
   allTasks: VaultTask[];
   indexing: boolean;
   entries: VaultEntry[];
+  onScanTasks?: () => void;
   onToggleTask: (task: VaultTask) => Promise<void>;
   onNavigatePath: (path: string, heading?: string | null) => void;
   onNavigateWikilink: (target: string) => void;
@@ -94,6 +95,7 @@ export function TasksBlockView({
   allTasks,
   indexing,
   entries,
+  onScanTasks,
   onToggleTask,
   onNavigatePath,
   onNavigateWikilink,
@@ -181,14 +183,26 @@ export function TasksBlockView({
           </span>
           {indexing && <span className="tasks-indexing-hint">(indexing vault…)</span>}
         </span>
-        <button
-          type="button"
-          className="icon-btn-xs"
-          title={showQuery ? 'Hide query' : 'Show tasks query'}
-          onClick={() => setShowQuery((s) => !s)}
-        >
-          <Code2 size={13} />
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          {onScanTasks && !indexing && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              onClick={onScanTasks}
+              title="Scan vault folders for tasks"
+            >
+              Scan tasks
+            </button>
+          )}
+          <button
+            type="button"
+            className="icon-btn-xs"
+            title={showQuery ? 'Hide query' : 'Show tasks query'}
+            onClick={() => setShowQuery((s) => !s)}
+          >
+            <Code2 size={13} />
+          </button>
+        </div>
       </div>
 
       {showQuery && <pre className="tasks-query-source">{query.trim()}</pre>}

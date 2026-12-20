@@ -20,7 +20,9 @@ import { buildNoteHref } from '../lib/markdown';
 interface FileTreePaneProps {
   entries: VaultEntry[];
   activePath: string | null;
+  scanning?: boolean;
   onSelectFile: (path: string) => void;
+  onExpandFolder?: (dirPath: string) => void;
   onCreateFile: (path: string) => Promise<void>;
   onCreateFolder: (path: string) => Promise<void>;
   onMoveFile: (fromPath: string, toPath: string) => Promise<void>;
@@ -31,13 +33,16 @@ const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', '
 export function FileTreePane({
   entries,
   activePath,
+  scanning,
   onSelectFile,
+  onExpandFolder,
   onCreateFile,
   onCreateFolder,
   onMoveFile,
 }: FileTreePaneProps) {
   const [query, setQuery] = useState('');
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(['Resources', 'Areas']));
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [loadingDir, setLoadingDir] = useState<string | null>(null);
   const [selectedFolder, setSelectedFolder] = useState<string>('');
   const [creating, setCreating] = useState<'file' | 'folder' | null>(null);
   const [createName, setCreateName] = useState('');
@@ -49,12 +54,19 @@ export function FileTreePane({
 
   const toggleDir = (dirPath: string) => {
     setSelectedFolder(dirPath);
+    const willExpand = !expanded.has(dirPath);
     setExpanded((prev) => {
       const next = new Set(prev);
       if (next.has(dirPath)) next.delete(dirPath);
       else next.add(dirPath);
       return next;
     });
+    if (willExpand && onExpandFolder) {
+      setLoadingDir(dirPath);
+      Promise.resolve(onExpandFolder(dirPath)).finally(() => {
+        setLoadingDir((cur) => (cur === dirPath ? null : cur));
+      });
+    }
   };
 
   const startCreate = (kind: 'file' | 'folder') => {
@@ -122,6 +134,7 @@ export function FileTreePane({
               <Folder size={14} className="tree-icon folder-icon" />
             )}
             <span className="tree-label">{node.name}</span>
+            {loadingDir === node.path && <span className="muted" style={{ fontSize: 11 }}>…</span>}
           </div>
           {isExpanded && node.children?.map((child) => renderNode(child, depth + 1))}
         </div>
@@ -234,6 +247,12 @@ export function FileTreePane({
         </form>
       )}
 
+      {scanning && (
+        <div className="pane-meta-row">
+          <span>Scanning vault folders… ({entries.length} items)</span>
+        </div>
+      )}
+
       <div
         className="file-tree-scroll"
         onDragOver={(e) => {
@@ -247,7 +266,9 @@ export function FileTreePane({
         }}
       >
         {visibleTree.length === 0 ? (
-          <div className="empty-inline">No matching files.</div>
+          <div className="empty-inline">
+            {scanning ? 'Loading vault files…' : 'No matching files.'}
+          </div>
         ) : (
           visibleTree.map((node) => renderNode(node, 0))
         )}

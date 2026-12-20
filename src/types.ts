@@ -93,6 +93,12 @@ export interface VaultAdapter {
   readonly vaultId: string;
   readonly canWrite: boolean;
   listEntries(): Promise<VaultEntry[]>;
+  listDir?(dirPath: string): Promise<VaultEntry[]>;
+  listFolderRecursive?(
+    dirPath: string,
+    options?: { maxDepth?: number; signal?: AbortSignal; skipFolders?: Set<string> },
+  ): Promise<VaultEntry[]>;
+  loadCachedNotes?(): Promise<NoteMetadata[]>;
   readFile(path: string): Promise<FileReadResult>;
   writeFile(path: string, content: string, expectedMtime?: number): Promise<WriteResult>;
   createFile(path: string, content?: string): Promise<WriteResult>;
