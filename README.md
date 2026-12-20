@@ -1,0 +1,41 @@
+# Leaf Web
+
+A local-first web reader & editor for **Obsidian vaults**, **Clippings**, **Obsidian Bases (`.base`)**, **Daily Notes**, and **Obsidian Tasks (` ```tasks `)** — inspired by [Browsidian](https://lamouche.fr/notebook/posts/browsidian-my-web-editor-for-obsidian/) and **Leaf Reader**.
+
+## Features
+
+- **100% Local & Private**
+  - **Browser Mode** (works directly on GitHub Pages in Chrome / Edge / Brave via the File System Access API — your files never leave your computer). Remembers your folder handle in IndexedDB for one-click reconnect and automatic restoration across browser tabs.
+  - **Server Mode** (`node server.mjs --vault /path/to/your/vault`) for localhost access in any browser (including Safari & Firefox) with fast native filesystem indexing and atomic writes.
+  - **Demo Mode** built in so you can explore Clippings, Bases, Tasks, and Daily Notes immediately.
+- **Clippings Reader (Leaf Reader style)**
+  - Reads `Areas/Tasks/Clippings.base` (or any `Clippings.base`) and `Rated.base` directly: **Unread**, **All** (grouped by `created`), and **Rated** (grouped by `rating 1-7`).
+  - Inline removable property tag chips (`×`) with implied `#clippings` hidden on rows and inline body tags kept read-only.
+  - Safe surgical **Properties Editor**: toggles `#unread`, sets `rating 1-7`, edits tags and typed frontmatter fields (respecting `.obsidian/types.json`), leaving untouched YAML and the Markdown body verbatim with mtime conflict checks.
+  - Circular reading progress rings & remembered scroll positions per note.
+- **Obsidian Bases (`.base`) Support**
+  - Evaluates top-level and per-view `filters` (`and`, `or`, `not`, `file.hasTag`, `file.inFolder`, `file.hasProperty`, `note["..."]`, date math like `now() - "14d"`, etc.), `formulas` (including `if()`, `asFile()`, `filter()`, `map()`, `relative()`), `groupBy`, `sort`, `order`, `columnSize`, and both `table` and `cards` views.
+- **Obsidian Tasks (` ```tasks `) Support**
+  - Renders live ` ```tasks ` query blocks right inside any note (including `filter/group/sort by function`, due/scheduled/done date filters, tags, paths, and nested groups).
+  - Checking off a task updates its original source file on disk (adding/removing `✅ YYYY-MM-DD`).
+- **Daily Notes & Browser-Native Tab Navigation**
+  - One-click **Today** button plus a **Past 7 Days & Monthly Calendar** popover (reads `.obsidian/daily-notes.json` and uses your Daily Note template when creating a new day).
+  - **Cmd/Ctrl+Click** any note, clipping, Base, wikilink, daily date, or task backlink to open it in a real new browser tab with the document title in the browser tab title.
+  - `Cmd/Ctrl+K` Quick Switcher, `Cmd/Ctrl+E` Edit toggle, `Cmd/Ctrl+S` Save, auto-save in edit mode, and Paper / Light / Dark reading themes.
+
+## Run Locally
+
+```bash
+npm install
+npm run build
+node server.mjs --vault /path/to/your/obsidian/vault
+```
+
+Then open `http://127.0.0.1:5173`.
+
+## Development & Tests
+
+```bash
+npm test
+npm run dev
+```
