@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
   BookOpen,
   Check,
@@ -89,7 +88,6 @@ export function NoteReader({
   const [editing, setEditing] = useState(false);
   const [showToc, setShowToc] = useState(false);
   const [showRatePopover, setShowRatePopover] = useState(false);
-  const [taskSlots, setTaskSlots] = useState<{ index: number; el: Element }[]>([]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const articleRef = useRef<HTMLDivElement>(null);
@@ -109,6 +107,25 @@ export function NoteReader({
     () => renderObsidianMarkdown(content, entries, currentFolder),
     [content, entries, currentFolder],
   );
+
+  // Split rendered HTML cleanly around ```tasks slots so TasksBlockView mounts as native React children
+  const contentSegments = useMemo(() => {
+    const segments: ({ kind: 'html'; html: string } | { kind: 'tasks'; index: number })[] = [];
+    const slotRe = /<div class="tasks-block-slot" data-tasks-block="(\d+)"><\/div>/g;
+    let last = 0;
+    let m: RegExpExecArray | null;
+    while ((m = slotRe.exec(rendered.html)) !== null) {
+      if (m.index > last) {
+        segments.push({ kind: 'html', html: rendered.html.slice(last, m.index) });
+      }
+      segments.push({ kind: 'tasks', index: Number(m[1]) });
+      last = m.index + m[0].length;
+    }
+    if (last < rendered.html.length) {
+      segments.push({ kind: 'html', html: rendered.html.slice(last) });
+    }
+    return segments;
+  }, [rendered.html]);
 
   // Switch back to reading mode when changing notes
   useEffect(() => {
@@ -137,24 +154,11 @@ export function NoteReader({
     if (editing) editorRef.current?.focus();
   }, [editing]);
 
-  // Resolve vault images (`![[image.png]]`) & discover `.tasks-block-slot` portal mounts
+  // Resolve vault images (`![[image.png]]`) asynchronously
   useEffect(() => {
-    if (editing || !articleRef.current) {
-      setTaskSlots([]);
-      return;
-    }
+    if (editing || !articleRef.current) return;
     const container = articleRef.current;
 
-    // 1. Discover task block slots for React portals
-    const slotEls = Array.from(container.querySelectorAll('.tasks-block-slot[data-tasks-block]'));
-    setTaskSlots(
-      slotEls.map((el) => ({
-        index: Number(el.getAttribute('data-tasks-block') ?? -1),
-        el,
-      })),
-    );
-
-    // 2. Resolve local vault image embeds asynchronously
     let cancelled = false;
     const imgs = Array.from(
       container.querySelectorAll<HTMLImageElement>('img[data-vault-asset]'),
@@ -478,33 +482,33 @@ export function NoteReader({
                 )}
               </header>
 
-              {/* Rendered Markdown HTML */}
+              {/* Rendered Markdown + inline interactive Obsidian Tasks query widgets */}
               <div
                 ref={articleRef}
                 className="markdown-prose"
                 onClick={handleArticleClick}
-                dangerouslySetInnerHTML={{ __html: rendered.html }}
-              />
-
-              {/* Mount live interactive Obsidian Tasks query widgets inside every ```tasks slot */}
-              {taskSlots.map(({ index, el }) => {
-                const query = rendered.taskBlocks[index];
-                if (query === undefined) return null;
-                return createPortal(
-                  <TasksBlockView
-                    key={`tasks-slot-${index}`}
-                    query={query}
-                    allTasks={allTasks}
-                    indexing={tasksIndexing}
-                    entries={entries}
-                    onScanTasks={onScanTasks}
-                    onToggleTask={onToggleVaultTask}
-                    onNavigatePath={onNavigatePath}
-                    onNavigateWikilink={onNavigateWikilink}
-                  />,
-                  el,
-                );
-              })}
+              >
+                {contentSegments.map((seg, i) =>
+                  seg.kind === 'html' ? (
+                    <div
+                      key={`md-${i}`}
+                      dangerouslySetInnerHTML={{ __html: seg.html }}
+                    />
+                  ) : (
+                    <TasksBlockView
+                      key={`tasks-${seg.index}`}
+                      query={rendered.taskBlocks[seg.index] ?? ''}
+                      allTasks={allTasks}
+                      indexing={tasksIndexing}
+                      entries={entries}
+                      onScanTasks={onScanTasks}
+                      onToggleTask={onToggleVaultTask}
+                      onNavigatePath={onNavigatePath}
+                      onNavigateWikilink={onNavigateWikilink}
+                    />
+                  ),
+                )}
+              </div>
             </article>
           </div>
         )}
