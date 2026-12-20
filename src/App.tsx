@@ -52,6 +52,7 @@ import {
   saveReaderSettings,
 } from './lib/vaultUtils';
 import { BaseView } from './components/BaseView';
+import { ClippingsHome } from './components/ClippingsHome';
 import { ClippingsPane } from './components/ClippingsPane';
 import { buildDailyDatePath, DailyCalendar } from './components/DailyCalendar';
 import { FileTreePane } from './components/FileTreePane';
@@ -113,8 +114,12 @@ export function App() {
   const [saveError, setSaveError] = useState<string | null>(null);
 
   // UI state
-  const [sidebarTab, setSidebarTab] = useState<SidebarTab>('clippings');
-  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 900);
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>('files');
+  const [sidebarOpen, setSidebarOpen] = useState(() => {
+    const intent = parseUrlIntent();
+    const openingSpecificDoc = Boolean(intent.note || intent.daily || intent.target);
+    return openingSpecificDoc && window.innerWidth >= 1024;
+  });
   const [settings, setSettings] = useState<ReaderSettings>(() => loadReaderSettings());
   const [showSettings, setShowSettings] = useState(false);
   const [showQuickSwitcher, setShowQuickSwitcher] = useState(false);
@@ -154,10 +159,10 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // Update browser tab title dynamically to match the currently open document!
+  // Update browser tab title dynamically to match the currently open document (or Clippings Home)!
   useEffect(() => {
     if (!activePath) {
-      document.title = adapter ? `${adapter.vaultName} — Leaf Web` : 'Leaf Web';
+      document.title = adapter ? 'Clippings — Leaf Web' : 'Leaf Web';
       return;
     }
     const fileName = activePath.split('/').pop() ?? activePath;
@@ -312,6 +317,24 @@ export function App() {
     },
     [adapter],
   );
+
+  // Open full-screen Clippings Home
+  const openClippingsHome = useCallback((pushUrl = true) => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    setActivePath(null);
+    setActiveHeading(null);
+    setDocError(null);
+    setSaveError(null);
+    if (pushUrl) {
+      const targetSearch = '?view=clippings';
+      if (window.location.search !== targetSearch) {
+        window.history.pushState({ view: 'clippings' }, '', targetSearch);
+      }
+    }
+  }, []);
 
   // Open any file path in the active vault
   const openPath = useCallback(
@@ -576,7 +599,7 @@ export function App() {
           setNotesByPath(new Map(cachedNotes.map((n) => [n.path, n])));
         }
 
-        // 2. Open initial document IMMEDIATELY (URL ?note= / ?daily= / ?target= or Home.md)
+        // 2. Open URL-requested document (?note= / ?daily= / ?target=); otherwise stay on full-screen Clippings Home!
         const intent = parseUrlIntent();
         if (intent.daily) {
           void openDailyDate(intent.daily, {
@@ -609,14 +632,7 @@ export function App() {
             });
           }
         } else {
-          const home = initialEntries.find(
-            (e) => !e.isDir && e.path.toLowerCase() === 'home.md',
-          );
-          const fallback =
-            home ?? initialEntries.find((e) => !e.isDir && e.ext === 'md');
-          if (fallback) {
-            void openPath(fallback.path, { pushUrl: false, vaultAdapter: nextAdapter });
-          }
+          setActivePath(null);
         }
 
         // 3. In Browser Mode, DO NOT crawl the whole vault!
@@ -673,16 +689,17 @@ export function App() {
   const ensureDirRef = useRef(ensureDirLoaded);
   ensureDirRef.current = ensureDirLoaded;
 
-  // Trigger lazy Clippings or Bases discovery when switching tabs in Browser Mode
+  // Trigger lazy Clippings or Bases discovery in Browser Mode (including when on full-screen Clippings Home!)
   useEffect(() => {
     if (!adapter || adapter.mode !== 'browser') return;
-    if (sidebarTab === 'clippings') {
+    if (!activePath || sidebarTab === 'clippings') {
       void loadClippingsRef.current(adapter);
-    } else if (sidebarTab === 'bases') {
+    }
+    if (sidebarTab === 'bases') {
       void ensureDirRef.current('Areas/Tasks', adapter);
       void ensureDirRef.current('Events', adapter);
     }
-  }, [adapter, sidebarTab]);
+  }, [adapter, sidebarTab, activePath]);
 
   // Boot sequence (runs strictly ONCE): Server Mode -> Auto-restored Browser FS Handle -> Demo / Picker
   useEffect(() => {
@@ -735,11 +752,13 @@ export function App() {
         void openPath(intent.note, { heading: intent.heading, pushUrl: false });
       } else if (intent.daily) {
         void openDailyDate(intent.daily);
+      } else {
+        openClippingsHome(false);
       }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [adapter, openPath, openDailyDate]);
+  }, [adapter, openPath, openDailyDate, openClippingsHome]);
 
   const handleChooseLocalFolder = async () => {
     setPickerError(null);
@@ -939,16 +958,23 @@ export function App() {
     [patchNoteProperties],
   );
 
-  const handleQuickRate = useCallback(
-    async (rating: number | null) => {
-      if (!activePath) return;
-      await patchNoteProperties(activePath, (source) => {
+  const handleRateNote = useCallback(
+    async (path: string, rating: number | null) => {
+      await patchNoteProperties(path, (source) => {
         const parsed = parseMarkdownNote(source);
         const key = getRatingKey(parsed.properties);
         return { changes: { [key]: rating } };
       });
     },
-    [activePath, patchNoteProperties],
+    [patchNoteProperties],
+  );
+
+  const handleQuickRate = useCallback(
+    async (rating: number | null) => {
+      if (!activePath) return;
+      await handleRateNote(activePath, rating);
+    },
+    [activePath, handleRateNote],
   );
 
   const handleOpenPropertiesForPath = useCallback(
@@ -1105,11 +1131,25 @@ export function App() {
             <Menu size={16} />
           </button>
 
+          <a
+            href="?view=clippings"
+            className={`btn btn-ghost btn-sm daily-today-btn ${!activePath ? 'active' : ''}`}
+            title="Clippings Home (Cmd/Ctrl+click for new tab)"
+            onClick={(e) => {
+              if (isModifiedClick(e)) return;
+              e.preventDefault();
+              openClippingsHome(true);
+            }}
+          >
+            <BookMarked size={14} />
+            <span>Clippings</span>
+          </a>
+
           {homeEntry && (
             <a
               href={buildNoteHref(homeEntry.path)}
               className={`icon-btn ${activePath === homeEntry.path ? 'active' : ''}`}
-              title="Home (Cmd/Ctrl+click for new tab)"
+              title="Vault Home.md (Cmd/Ctrl+click for new tab)"
               aria-label="Home"
               onClick={(e) => {
                 if (isModifiedClick(e)) return;
@@ -1428,13 +1468,19 @@ export function App() {
           )}
 
           {!activePath ? (
-            <div className="empty-canvas">
-              <h2>Select a clipping, note, or Base</h2>
-              <p>
-                Use the sidebar, press <kbd>⌘K</kbd>, or click <strong>Today</strong> to jump into
-                your daily note.
-              </p>
-            </div>
+            <ClippingsHome
+              clippingsNotes={clippingsNotes}
+              clippingsBaseSource={clippingsBaseSource}
+              ratedBaseSource={ratedBaseSource}
+              progressMap={progressMap}
+              indexing={adapter.mode === 'browser' ? clippingsIndexing : vaultIndexing}
+              savingPaths={savingPaths}
+              onSelectNote={(p) => void openPath(p)}
+              onRemoveTag={(note, tag) => void handleRemoveTag(note.path, tag)}
+              onToggleUnread={(note) => void handleToggleUnread(note)}
+              onRateNote={(note, r) => void handleRateNote(note.path, r)}
+              onOpenProperties={(note) => void handleOpenPropertiesForPath(note.path, note.name)}
+            />
           ) : docLoading ? (
             <div className="empty-canvas">
               <p className="muted">Loading…</p>
