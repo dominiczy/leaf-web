@@ -28,9 +28,12 @@ import {
 } from '@codemirror/commands';
 import {
   codeFolding,
-  foldGutter,
+  foldEffect,
   foldKeymap,
   foldService,
+  foldable,
+  foldedRanges,
+  unfoldEffect,
 } from '@codemirror/language';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import type { VaultAdapter, VaultEntry, VaultTask } from '../types';
@@ -305,6 +308,134 @@ function continueListOnEnter(view: EditorView): boolean {
 }
 
 // --- CodeMirror Widgets ---
+
+function isLineFolded(state: EditorState, lineEnd: number): boolean {
+  let found = false;
+  foldedRanges(state).between(lineEnd, lineEnd + 1, (from) => {
+    if (from === lineEnd) found = true;
+  });
+  return found;
+}
+
+function makeChevronSvg(): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('width', '12');
+  svg.setAttribute('height', '12');
+  svg.setAttribute('viewBox', '0 0 12 12');
+  svg.setAttribute('fill', 'none');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', 'M3.25 4.5L6 7.25L8.75 4.5');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '1.35');
+  path.setAttribute('stroke-linecap', 'round');
+  path.setAttribute('stroke-linejoin', 'round');
+  svg.appendChild(path);
+  return svg;
+}
+
+function attachFoldToggleHandler(
+  btn: HTMLElement,
+  view: EditorView,
+  lineStart: number,
+  lineEnd: number,
+) {
+  btn.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  btn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const range = foldable(view.state, lineStart, lineEnd);
+    if (!range) return;
+    const currentlyFolded = isLineFolded(view.state, lineEnd);
+    view.dispatch({
+      effects: currentlyFolded ? unfoldEffect.of(range) : foldEffect.of(range),
+    });
+  });
+}
+
+/** Obsidian-style bullet point (`•`) with a subtle hover-only fold chevron right beside it when foldable. */
+class BulletWidget extends WidgetType {
+  constructor(
+    readonly canFold: boolean,
+    readonly folded: boolean,
+    readonly lineStart: number,
+    readonly lineEnd: number,
+  ) {
+    super();
+  }
+
+  eq(other: BulletWidget): boolean {
+    return (
+      this.canFold === other.canFold &&
+      this.folded === other.folded &&
+      this.lineStart === other.lineStart &&
+      this.lineEnd === other.lineEnd
+    );
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const wrap = document.createElement('span');
+    wrap.className = `cm-obs-bullet-wrap ${this.canFold ? 'foldable' : ''} ${this.folded ? 'folded' : ''}`;
+
+    if (this.canFold) {
+      const toggle = document.createElement('span');
+      toggle.className = `cm-obs-fold-toggle ${this.folded ? 'folded' : ''}`;
+      toggle.title = this.folded ? 'Expand' : 'Collapse';
+      toggle.appendChild(makeChevronSvg());
+      attachFoldToggleHandler(toggle, view, this.lineStart, this.lineEnd);
+      wrap.appendChild(toggle);
+    }
+
+    const dot = document.createElement('span');
+    dot.className = 'cm-obs-bullet-dot';
+    wrap.appendChild(dot);
+
+    return wrap;
+  }
+
+  ignoreEvent(event: Event): boolean {
+    const target = event.target as HTMLElement | null;
+    return Boolean(target?.closest('.cm-obs-fold-toggle'));
+  }
+}
+
+/** Subtle hover-only fold chevron positioned right beside a foldable heading or task parent. */
+class LineFoldWidget extends WidgetType {
+  constructor(
+    readonly folded: boolean,
+    readonly lineStart: number,
+    readonly lineEnd: number,
+  ) {
+    super();
+  }
+
+  eq(other: LineFoldWidget): boolean {
+    return (
+      this.folded === other.folded &&
+      this.lineStart === other.lineStart &&
+      this.lineEnd === other.lineEnd
+    );
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const anchor = document.createElement('span');
+    anchor.className = `cm-obs-fold-anchor ${this.folded ? 'folded' : ''}`;
+    const toggle = document.createElement('span');
+    toggle.className = `cm-obs-fold-toggle ${this.folded ? 'folded' : ''}`;
+    toggle.title = this.folded ? 'Expand' : 'Collapse';
+    toggle.appendChild(makeChevronSvg());
+    attachFoldToggleHandler(toggle, view, this.lineStart, this.lineEnd);
+    anchor.appendChild(toggle);
+    return anchor;
+  }
+
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
 
 class CheckboxWidget extends WidgetType {
   constructor(
@@ -791,11 +922,21 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
           continue;
         }
 
-        // Headings (# .. ######)
+        // Headings (# .. ######) + subtle hover-only fold chevron
         const hMatch = /^(#{1,6})(\s+)(.*)$/.exec(text);
         if (hMatch) {
           const level = hMatch[1].length;
           items.push(Decoration.line({ class: `cm-md-h cm-md-h${level}` }).range(line.from));
+          const canFoldHeading = Boolean(foldable(state, line.from, line.to));
+          if (canFoldHeading) {
+            const folded = isLineFolded(state, line.to);
+            items.push(
+              Decoration.widget({
+                widget: new LineFoldWidget(folded, line.from, line.to),
+                side: -1,
+              }).range(line.from),
+            );
+          }
           if (!activeLine) {
             items.push(
               Decoration.replace({}).range(
@@ -823,7 +964,7 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
           );
         }
 
-        // Task checkboxes (- [ ], - [x], - [-], - [/])
+        // Task checkboxes (- [ ], - [x], - [-], - [/]) + optional hover fold chevron
         const taskMatch = /^([ \t]*(?:>[ \t]*)*(?:[-*+]|\d+\.)\s+)(\[(.)\])(\s+)/.exec(text);
         if (taskMatch) {
           const bracketFrom = line.from + taskMatch[1].length;
@@ -834,12 +975,57 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
           if (isDone || isCancelled) {
             items.push(Decoration.line({ class: 'cm-md-task-done' }).range(line.from));
           }
+          const indentLen = (text.match(/^[ \t]*/)?.[0] ?? '').length;
+          if (foldable(state, line.from, line.to)) {
+            const folded = isLineFolded(state, line.to);
+            items.push(
+              Decoration.widget({
+                widget: new LineFoldWidget(folded, line.from, line.to),
+                side: -1,
+              }).range(line.from + indentLen),
+            );
+          }
           if (!selectionTouches(state, bracketFrom, bracketTo)) {
             items.push(
               Decoration.replace({
                 widget: new CheckboxWidget(isDone, symbol, bracketFrom, cbRef),
               }).range(bracketFrom, bracketTo),
             );
+          }
+        } else {
+          // Regular unordered bullet (- / * / +) rendered as clean Obsidian bullet dot + hover fold chevron
+          const bulletMatch = /^([ \t]*)([-*+])(\s+)/.exec(text);
+          if (bulletMatch) {
+            const bulletFrom = line.from + bulletMatch[1].length;
+            const bulletTo = bulletFrom + 1;
+            const canFold = Boolean(foldable(state, line.from, line.to));
+            const folded = canFold && isLineFolded(state, line.to);
+            if (!selectionTouches(state, bulletFrom, bulletTo)) {
+              items.push(
+                Decoration.replace({
+                  widget: new BulletWidget(canFold, folded, line.from, line.to),
+                }).range(bulletFrom, bulletTo),
+              );
+            } else if (canFold) {
+              items.push(
+                Decoration.widget({
+                  widget: new LineFoldWidget(folded, line.from, line.to),
+                  side: -1,
+                }).range(bulletFrom),
+              );
+            }
+          } else {
+            // Ordered list items (1. / 2. / ...) with nested children
+            const orderedMatch = /^([ \t]*)\d+\.(\s+)/.exec(text);
+            if (orderedMatch && foldable(state, line.from, line.to)) {
+              const folded = isLineFolded(state, line.to);
+              items.push(
+                Decoration.widget({
+                  widget: new LineFoldWidget(folded, line.from, line.to),
+                  side: -1,
+                }).range(line.from + orderedMatch[1].length),
+              );
+            }
           }
         }
 
@@ -1020,7 +1206,14 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
           update.docChanged ||
           update.viewportChanged ||
           update.selectionSet ||
-          update.transactions.some((tr) => tr.effects.some((e) => e.is(refreshWidgetsEffect)))
+          update.transactions.some((tr) =>
+            tr.effects.some(
+              (e) =>
+                e.is(refreshWidgetsEffect) ||
+                e.is(foldEffect) ||
+                e.is(unfoldEffect),
+            ),
+          )
         ) {
           this.decorations = buildDecorations(update.view);
         }
@@ -1028,14 +1221,6 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
     },
     { decorations: (v) => v.decorations },
   );
-}
-
-function makeFoldChevron(open: boolean): HTMLElement {
-  const span = document.createElement('span');
-  span.className = `cm-fold-chevron ${open ? 'open' : 'closed'}`;
-  span.title = open ? 'Collapse section' : 'Expand section';
-  span.textContent = open ? '▾' : '▸';
-  return span;
 }
 
 export function LiveMarkdownEditor(props: LiveMarkdownEditorProps) {
@@ -1062,10 +1247,7 @@ export function LiveMarkdownEditor(props: LiveMarkdownEditorProps) {
         history(),
         markdownFoldService,
         codeFolding({
-          placeholderText: '···',
-        }),
-        foldGutter({
-          markerDOM: (open) => makeFoldChevron(open),
+          placeholderText: '…',
         }),
         keymap.of([
           {

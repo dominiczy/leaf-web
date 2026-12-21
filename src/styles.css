@@ -2,26 +2,26 @@
 
 :root,
 :root[data-theme='paper'] {
-  --bg-app: #f7f4ee;
-  --bg-sidebar: #f0ece3;
-  --bg-surface: #fbf9f5;
-  --bg-hover: #e7e1d5;
-  --bg-active: #e2dacb;
-  --bg-code: #ede8dd;
-  --border: #ddd6c8;
-  --border-subtle: #e7e1d4;
-  --text-primary: #1f1d1a;
-  --text-secondary: #5c574f;
-  --text-muted: #847e73;
-  --accent: #2f5d50;
-  --accent-soft: rgba(47, 93, 80, 0.11);
-  --accent-text: #22473d;
+  --bg-app: #ffffff;
+  --bg-sidebar: #f6f5f1;
+  --bg-surface: #ffffff;
+  --bg-hover: #efede7;
+  --bg-active: #e7e4dc;
+  --bg-code: #f4f3ef;
+  --border: #e3e0d8;
+  --border-subtle: #eeece6;
+  --text-primary: #171717;
+  --text-secondary: #4c4a45;
+  --text-muted: #78746c;
+  --accent: #275a4d;
+  --accent-soft: rgba(39, 90, 77, 0.1);
+  --accent-text: #1d473c;
   --amber: #b46a14;
-  --amber-soft: rgba(180, 106, 20, 0.13);
+  --amber-soft: rgba(180, 106, 20, 0.12);
   --danger: #b43c32;
   --danger-soft: rgba(180, 60, 50, 0.1);
-  --shadow-lg: 0 12px 32px rgba(31, 29, 26, 0.12);
-  --shadow-sm: 0 2px 8px rgba(31, 29, 26, 0.06);
+  --shadow-lg: 0 12px 32px rgba(23, 23, 23, 0.11);
+  --shadow-sm: 0 2px 8px rgba(23, 23, 23, 0.05);
 }
 
 :root[data-theme='light'] {
@@ -2447,70 +2447,98 @@ kbd {
   caret-color: var(--accent);
 }
 
-/* Fold gutter for collapsible bullet blocks & headings (Obsidian style) */
+/* Subtle Obsidian-style bullets & hover-only inline fold chevrons */
 
-.live-editor-host .cm-gutters {
-  background: transparent;
-  border: none;
-  margin-left: -24px;
-  padding-right: 4px;
-  color: var(--text-muted);
+.live-editor-host .cm-line {
+  position: relative;
 }
 
-.live-editor-host .cm-foldGutter .cm-gutterElement {
-  width: 20px;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.cm-fold-chevron {
+.cm-obs-bullet-wrap {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 0.7em;
+  height: 1em;
+  vertical-align: middle;
+}
+
+.cm-obs-bullet-dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  transition: transform 0.12s, background 0.12s;
+}
+
+.cm-obs-bullet-wrap.folded .cm-obs-bullet-dot {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.cm-obs-fold-anchor {
+  position: relative;
+  display: inline-block;
+  width: 0;
+  height: 1em;
+  vertical-align: middle;
+}
+
+.cm-obs-fold-toggle {
+  position: absolute;
+  left: -17px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border-radius: 4px;
-  font-size: 13px;
-  line-height: 1;
   color: var(--text-muted);
+  opacity: 0;
   cursor: pointer;
   user-select: none;
-  transition: opacity 0.12s, background 0.12s, color 0.12s;
+  transition: opacity 0.14s ease, transform 0.14s ease, color 0.12s;
 }
 
-.cm-fold-chevron.open {
-  opacity: 0.28;
+.cm-obs-fold-toggle svg {
+  transition: transform 0.14s ease;
 }
 
-.live-editor-host .cm-editor:hover .cm-fold-chevron.open,
-.cm-fold-chevron.open:hover {
-  opacity: 0.9;
-}
-
-.cm-fold-chevron.closed {
-  opacity: 1;
+.cm-obs-fold-toggle.folded {
+  opacity: 0.75;
   color: var(--accent-text);
 }
 
-.cm-fold-chevron:hover {
-  background: var(--bg-hover);
+.cm-obs-fold-toggle.folded svg {
+  transform: rotate(-90deg);
+}
+
+/* Only reveal the subtle chevron when hovering THAT specific line (just like Obsidian!) */
+.live-editor-host .cm-line:hover .cm-obs-fold-toggle,
+.cm-obs-fold-toggle:hover {
+  opacity: 0.72;
+}
+
+.cm-obs-fold-toggle:hover {
+  opacity: 1;
   color: var(--text-primary);
 }
 
 .live-editor-host .cm-foldPlaceholder {
   display: inline-flex;
   align-items: center;
-  margin-left: 6px;
-  padding: 0 7px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--bg-sidebar);
+  margin-left: 4px;
+  padding: 0 5px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
   color: var(--text-muted);
-  font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif;
-  font-size: 12px;
-  line-height: 1.4;
+  font-family: inherit;
+  font-size: 0.95em;
+  letter-spacing: 0.08em;
   cursor: pointer;
 }
 
