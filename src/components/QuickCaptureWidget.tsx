@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from 'react';
-import { Check, CheckSquare, CornerDownLeft, List, Minus, Plus, Sparkles } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Minus, Plus } from 'lucide-react';
 import type { VaultEntry } from '../types';
 import {
   applySuggestionToText,
@@ -14,11 +14,87 @@ import { EditorSuggestMenu } from './EditorSuggestMenu';
 interface QuickCaptureWidgetProps {
   entries: VaultEntry[];
   suggestedTags: string[];
-  onCapture: (text: string, asTask: boolean) => Promise<void>;
+  onCapture: (text: string) => Promise<void>;
   onOpenTodayOpenLoops: () => void;
 }
 
 const COLLAPSED_KEY = 'leaf-web:quick-capture:collapsed';
+
+/** Toggle `- [ ] ` checkbox prefix on the current line in a textarea, keeping caret after the checkbox. */
+function toggleCheckboxInTextarea(
+  value: string,
+  selStart: number,
+  selEnd: number,
+): { nextValue: string; nextStart: number; nextEnd: number } {
+  const lineStart = value.lastIndexOf('\n', selStart - 1) + 1;
+  const lineEndIdx = value.indexOf('\n', selEnd);
+  const lineEnd = lineEndIdx === -1 ? value.length : lineEndIdx;
+  const line = value.slice(lineStart, lineEnd);
+
+  let nextLine: string;
+  let oldPrefixLen: number;
+  let newPrefixLen: number;
+
+  const taskM = /^([ \t]*(?:[-*+]|\d+\.)\s+\[.\]\s+)(.*)$/.exec(line);
+  if (taskM) {
+    // Toggle off checkbox back to plain text
+    oldPrefixLen = taskM[1].length;
+    newPrefixLen = 0;
+    nextLine = taskM[2];
+  } else {
+    const bulletM = /^([ \t]*)(?:[-*+]|\d+\.)\s+(.*)$/.exec(line);
+    if (bulletM) {
+      oldPrefixLen = line.length - bulletM[2].length;
+      const head = `${bulletM[1]}- [ ] `;
+      newPrefixLen = head.length;
+      nextLine = `${head}${bulletM[2]}`;
+    } else {
+      const leadWs = line.match(/^[ \t]*/)?.[0] ?? '';
+      oldPrefixLen = leadWs.length;
+      const head = `${leadWs}- [ ] `;
+      newPrefixLen = head.length;
+      nextLine = `${head}${line.slice(leadWs.length)}`;
+    }
+  }
+
+  const nextValue = value.slice(0, lineStart) + nextLine + value.slice(lineEnd);
+  const mapOffset = (pos: number) => {
+    const col = pos - lineStart;
+    const offsetInRest = Math.max(0, col - oldPrefixLen);
+    return lineStart + Math.min(nextLine.length, newPrefixLen + offsetInRest);
+  };
+
+  return {
+    nextValue,
+    nextStart: mapOffset(selStart),
+    nextEnd: mapOffset(selEnd),
+  };
+}
+
+/** Wrap or unwrap selection in a textarea with Markdown markers (e.g. `**` or `*`). */
+function wrapSelectionInTextarea(
+  value: string,
+  selStart: number,
+  selEnd: number,
+  marker: string,
+): { nextValue: string; nextStart: number; nextEnd: number } {
+  const len = marker.length;
+  const before = value.slice(Math.max(0, selStart - len), selStart);
+  const after = value.slice(selEnd, selEnd + len);
+  if (before === marker && after === marker) {
+    return {
+      nextValue: value.slice(0, selStart - len) + value.slice(selStart, selEnd) + value.slice(selEnd + len),
+      nextStart: selStart - len,
+      nextEnd: selEnd - len,
+    };
+  }
+  const selected = value.slice(selStart, selEnd);
+  return {
+    nextValue: `${value.slice(0, selStart)}${marker}${selected}${marker}${value.slice(selEnd)}`,
+    nextStart: selStart + len,
+    nextEnd: selEnd + len,
+  };
+}
 
 export function QuickCaptureWidget({
   entries,
@@ -34,7 +110,6 @@ export function QuickCaptureWidget({
     }
   });
   const [draft, setDraft] = useState('');
-  const [asTask, setAsTask] = useState(true);
   const [busy, setBusy] = useState(false);
   const [flashMsg, setFlashMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -46,6 +121,34 @@ export function QuickCaptureWidget({
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const flashTimerRef = useRef<number | null>(null);
+  const collapsedRef = useRef(collapsed);
+  collapsedRef.current = collapsed;
+
+  // Auto-focus the Open loops box on load and whenever returning to this browser tab
+  useEffect(() => {
+    const focusBox = () => {
+      if (collapsedRef.current) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (active?.closest('.modal-card, .quick-switcher-dialog, .task-inline-editor')) {
+        return;
+      }
+      textareaRef.current?.focus({ preventScroll: true });
+    };
+
+    const raf = window.requestAnimationFrame(focusBox);
+    const onFocus = () => focusBox();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') focusBox();
+    };
+
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
 
   const uniqueTags = useMemo(() => suggestedTags, [suggestedTags]);
 
@@ -64,7 +167,7 @@ export function QuickCaptureWidget({
   const autoResize = (el: HTMLTextAreaElement | null) => {
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(140, Math.max(40, el.scrollHeight))}px`;
+    el.style.height = `${Math.min(140, Math.max(24, el.scrollHeight))}px`;
   };
 
   const refreshSuggest = (text: string, cursorPos: number | null) => {
@@ -116,10 +219,10 @@ export function QuickCaptureWidget({
     setErrorMsg(null);
     setSuggest(null);
     try {
-      await onCapture(trimmed, asTask);
+      await onCapture(trimmed);
       setDraft('');
       if (textareaRef.current) {
-        textareaRef.current.style.height = '40px';
+        textareaRef.current.style.height = '24px';
       }
       if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
       setFlashMsg('Added to Open loops');
@@ -153,20 +256,30 @@ export function QuickCaptureWidget({
           type="button"
           className="quick-capture-title"
           onClick={onOpenTodayOpenLoops}
-          title="Jump to today's Open loops"
+          title="Open today's Open loops"
         >
-          <Sparkles size={12} />
-          <span>Open loops · Today</span>
+          <span>Open loops</span>
         </button>
-        <button
-          type="button"
-          className="icon-btn-xs"
-          onClick={() => toggleCollapsed(true)}
-          title="Minimize quick capture"
-          aria-label="Minimize quick capture"
-        >
-          <Minus size={13} />
-        </button>
+        <div className="quick-capture-header-right">
+          {errorMsg ? (
+            <span className="quick-capture-error" title={errorMsg}>
+              Error
+            </span>
+          ) : flashMsg ? (
+            <span className="quick-capture-ok" title={flashMsg}>
+              <Check size={12} />
+            </span>
+          ) : null}
+          <button
+            type="button"
+            className="icon-btn-xs"
+            onClick={() => toggleCollapsed(true)}
+            title="Minimize"
+            aria-label="Minimize quick capture"
+          >
+            <Minus size={13} />
+          </button>
+        </div>
       </div>
 
       <div className="quick-capture-input-wrap">
@@ -188,7 +301,7 @@ export function QuickCaptureWidget({
           className="quick-capture-textarea"
           value={draft}
           disabled={busy}
-          placeholder="Quick note to Open loops… ([[ link, # tag)"
+          placeholder="Quick note…"
           onChange={(e) => {
             const val = e.target.value;
             setDraft(val);
@@ -203,6 +316,45 @@ export function QuickCaptureWidget({
             refreshSuggest(e.currentTarget.value, e.currentTarget.selectionStart);
           }}
           onKeyDown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'l') {
+              e.preventDefault();
+              const el = e.currentTarget;
+              const { nextValue, nextStart, nextEnd } = toggleCheckboxInTextarea(
+                draft,
+                el.selectionStart ?? draft.length,
+                el.selectionEnd ?? draft.length,
+              );
+              setDraft(nextValue);
+              requestAnimationFrame(() => {
+                if (!textareaRef.current) return;
+                autoResize(textareaRef.current);
+                textareaRef.current.focus();
+                textareaRef.current.setSelectionRange(nextStart, nextEnd);
+                refreshSuggest(nextValue, nextEnd);
+              });
+              return;
+            }
+
+            if ((e.metaKey || e.ctrlKey) && (e.key.toLowerCase() === 'b' || e.key.toLowerCase() === 'i')) {
+              e.preventDefault();
+              const el = e.currentTarget;
+              const marker = e.key.toLowerCase() === 'b' ? '**' : '*';
+              const { nextValue, nextStart, nextEnd } = wrapSelectionInTextarea(
+                draft,
+                el.selectionStart ?? draft.length,
+                el.selectionEnd ?? draft.length,
+                marker,
+              );
+              setDraft(nextValue);
+              requestAnimationFrame(() => {
+                if (!textareaRef.current) return;
+                autoResize(textareaRef.current);
+                textareaRef.current.focus();
+                textareaRef.current.setSelectionRange(nextStart, nextEnd);
+              });
+              return;
+            }
+
             if (suggest && suggest.items.length > 0) {
               if (e.key === 'ArrowDown') {
                 e.preventDefault();
@@ -245,41 +397,6 @@ export function QuickCaptureWidget({
             }
           }}
         />
-      </div>
-
-      <div className="quick-capture-footer">
-        <button
-          type="button"
-          className={`quick-capture-mode-btn ${asTask ? 'active' : ''}`}
-          onClick={() => setAsTask((v) => !v)}
-          title={asTask ? 'Adding as checkbox task (- [ ]). Click for bullet.' : 'Adding as bullet (-). Click for task.'}
-        >
-          {asTask ? <CheckSquare size={12} /> : <List size={12} />}
-          <span>{asTask ? 'Task' : 'Bullet'}</span>
-        </button>
-
-        <div className="quick-capture-status">
-          {errorMsg ? (
-            <span className="quick-capture-error" title={errorMsg}>
-              Error
-            </span>
-          ) : flashMsg ? (
-            <span className="quick-capture-ok">
-              <Check size={12} /> {flashMsg}
-            </span>
-          ) : (
-            <span className="quick-capture-hint">↵ Send</span>
-          )}
-          <button
-            type="button"
-            className="btn btn-primary btn-xs quick-capture-send"
-            disabled={busy || !draft.trim()}
-            onClick={() => void handleSend()}
-            title="Add to today's Open loops (Enter)"
-          >
-            <CornerDownLeft size={12} />
-          </button>
-        </div>
       </div>
     </aside>
   );

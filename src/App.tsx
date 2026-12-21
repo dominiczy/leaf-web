@@ -650,7 +650,7 @@ export function App() {
 
   // Immediately append a quick-captured note/task into today's `## Open loops` section
   const handleQuickCaptureToOpenLoops = useCallback(
-    async (rawText: string, asTask: boolean) => {
+    async (rawText: string) => {
       if (!adapter) return;
       const dateStr = formatLocalDate(new Date());
       const targetPath = buildDailyDatePath(dateStr, entries, dailyConfig);
@@ -661,7 +661,7 @@ export function App() {
         .filter(Boolean)
         .map((line) => {
           if (/^(?:[-*+]|\d+\.)\s+/.test(line)) return line;
-          return asTask ? `- [ ] ${line}` : `- ${line}`;
+          return `- ${line}`;
         });
       if (formattedLines.length === 0) return;
 
