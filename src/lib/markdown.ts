@@ -33,10 +33,15 @@ export function slugifyHeading(text: string): string {
   );
 }
 
-export function buildNoteHref(path: string, heading?: string | null): string {
+export function buildNoteHref(
+  path: string,
+  heading?: string | null,
+  line?: number | null,
+): string {
   const params = new URLSearchParams();
   params.set('note', path);
   if (heading) params.set('heading', heading);
+  if (line && Number.isFinite(line) && line > 0) params.set('line', String(Math.floor(line)));
   return `?${params.toString()}`;
 }
 

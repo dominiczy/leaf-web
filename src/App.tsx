@@ -1,17 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookMarked,
+  BookOpen,
   Clock,
+  Code2,
   Database,
+  Edit3,
   FolderKanban,
   FolderTree,
   Home,
+  List,
   Menu,
   Moon,
+  MoreHorizontal,
   RefreshCw,
+  Save,
   Search,
+  SlidersHorizontal,
   Sun,
-  Type,
   X,
 } from 'lucide-react';
 import type {
@@ -27,6 +33,7 @@ import type {
 } from './types';
 import {
   buildNoteMetadata,
+  getNumericValue,
   getRatingKey,
   isUnreadTag,
   normalizeTagList,
@@ -61,7 +68,7 @@ import { ClippingsHome } from './components/ClippingsHome';
 import { ClippingsPane } from './components/ClippingsPane';
 import { buildDailyDatePath, DailyCalendar } from './components/DailyCalendar';
 import { FileTreePane } from './components/FileTreePane';
-import { NoteReader } from './components/NoteReader';
+import { NoteReader, type EditorMode } from './components/NoteReader';
 import { ProgressRing } from './components/ProgressRing';
 import { PropertiesModal } from './components/PropertiesModal';
 import { QuickSwitcher } from './components/QuickSwitcher';
@@ -74,13 +81,17 @@ function parseUrlIntent(): {
   target: string | null;
   daily: string | null;
   heading: string | null;
+  line: number | null;
 } {
   const params = new URLSearchParams(window.location.search);
+  const rawLine = params.get('line');
+  const parsedLine = rawLine ? Number(rawLine) : NaN;
   return {
     note: params.get('note'),
     target: params.get('target'),
     daily: params.get('daily'),
     heading: params.get('heading'),
+    line: Number.isFinite(parsedLine) && parsedLine > 0 ? Math.floor(parsedLine) : null,
   };
 }
 
@@ -110,6 +121,8 @@ export function App() {
   // Active document state
   const [activePath, setActivePath] = useState<string | null>(null);
   const [activeHeading, setActiveHeading] = useState<string | null>(null);
+  const [activeLine, setActiveLine] = useState<number | null>(null);
+  const [navNonce, setNavNonce] = useState(0);
   const [activeContent, setActiveContent] = useState<string>('');
   const [activeMtime, setActiveMtime] = useState<number | undefined>(undefined);
   const [activeAssetUrl, setActiveAssetUrl] = useState<string | null>(null);
@@ -128,6 +141,32 @@ export function App() {
   const [settings, setSettings] = useState<ReaderSettings>(() => loadReaderSettings());
   const [showSettings, setShowSettings] = useState(false);
   const [showQuickSwitcher, setShowQuickSwitcher] = useState(false);
+  const [editorMode, setEditorMode] = useState<EditorMode>('live');
+  const [showToc, setShowToc] = useState(false);
+  const menuAnchorRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setEditorMode('live');
+    setShowToc(false);
+  }, [activePath]);
+
+  useEffect(() => {
+    if (!showSettings) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (menuAnchorRef.current && !menuAnchorRef.current.contains(e.target as Node)) {
+        setShowSettings(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowSettings(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showSettings]);
   const [propertiesTarget, setPropertiesTarget] = useState<{
     path: string;
     name: string;
@@ -414,6 +453,7 @@ export function App() {
     }
     setActivePath(null);
     setActiveHeading(null);
+    setActiveLine(null);
     setDocError(null);
     setSaveError(null);
     if (pushUrl) {
@@ -430,6 +470,7 @@ export function App() {
       path: string,
       options?: {
         heading?: string | null;
+        line?: number | null;
         pushUrl?: boolean;
         vaultAdapter?: VaultAdapter;
       },
@@ -442,17 +483,21 @@ export function App() {
         saveTimerRef.current = null;
       }
 
+      const nextHeading = options?.heading ?? null;
+      const nextLine = options?.line ?? null;
       setActivePath(path);
-      setActiveHeading(options?.heading ?? null);
+      setActiveHeading(nextHeading);
+      setActiveLine(nextLine);
+      setNavNonce((n) => n + 1);
       setDocError(null);
       setSaveStatus('saved');
       setSaveError(null);
       setActiveAssetUrl(null);
 
       if (options?.pushUrl !== false) {
-        const href = buildNoteHref(path, options?.heading ?? null);
+        const href = buildNoteHref(path, nextHeading, nextLine);
         if (window.location.search !== href) {
-          window.history.pushState({ path, heading: options?.heading ?? null }, '', href);
+          window.history.pushState({ path, heading: nextHeading, line: nextLine }, '', href);
         }
       }
 
@@ -712,6 +757,7 @@ export function App() {
         } else if (intent.note) {
           void openPath(intent.note, {
             heading: intent.heading,
+            line: intent.line,
             pushUrl: false,
             vaultAdapter: nextAdapter,
           });
@@ -720,6 +766,7 @@ export function App() {
           if (resolved.path) {
             void openPath(resolved.path, {
               heading: resolved.heading,
+              line: intent.line,
               pushUrl: true,
               vaultAdapter: nextAdapter,
             });
@@ -729,6 +776,7 @@ export function App() {
               : `${intent.target}.md`;
             void openPath(direct, {
               heading: intent.heading,
+              line: intent.line,
               pushUrl: true,
               vaultAdapter: nextAdapter,
             });
@@ -851,7 +899,7 @@ export function App() {
       if (!adapter) return;
       const intent = parseUrlIntent();
       if (intent.note) {
-        void openPath(intent.note, { heading: intent.heading, pushUrl: false });
+        void openPath(intent.note, { heading: intent.heading, line: intent.line, pushUrl: false });
       } else if (intent.daily) {
         void openDailyDate(intent.daily);
       } else {
@@ -1257,6 +1305,12 @@ export function App() {
   const isMdDoc = activeExt === 'md';
   const isImageDoc = IMAGE_EXTS.has(activeExt);
   const homeEntry = entries.find((e) => !e.isDir && e.path.toLowerCase() === 'home.md');
+  const activeNoteRating = (() => {
+    if (!isMdDoc || !activePath) return null;
+    const base = activePath.split('/').pop()?.replace(/\.md$/i, '') ?? activePath;
+    const p = parseMarkdownNote(activeContent, base);
+    return getNumericValue(p.properties[getRatingKey(p.properties)]);
+  })();
 
   return (
     <div className={`app-shell ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
@@ -1328,20 +1382,128 @@ export function App() {
         </div>
 
         <div className="topbar-right">
-          {/* Reader typography & theme settings */}
-          <div className="popover-anchor">
+          {isMdDoc && saveStatus === 'saving' && <span className="save-pill">Saving…</span>}
+          {isMdDoc && saveStatus === 'dirty' && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs"
+              onClick={() => handleChangeContent(activeContent, true)}
+              title="Save now (Cmd/Ctrl+S)"
+            >
+              <Save size={13} />
+              <span>Save</span>
+            </button>
+          )}
+          {isMdDoc && saveStatus === 'error' && (
+            <span className="save-pill error" title={saveError ?? ''}>
+              Save failed
+            </span>
+          )}
+
+          {/* Single unified menu popover for Note view, Appearance, and Vault controls */}
+          <div className="popover-anchor" ref={menuAnchorRef}>
             <button
               type="button"
               className={`icon-btn ${showSettings ? 'active' : ''}`}
               onClick={() => setShowSettings((v) => !v)}
-              title="Appearance & Reading Typography"
-              aria-label="Reading settings"
+              title="Note, appearance & vault options"
+              aria-label="More options"
             >
-              <Type size={15} />
+              <MoreHorizontal size={16} />
             </button>
 
             {showSettings && (
-              <div className="popover-card settings-popover">
+              <div className="popover-card settings-popover unified-menu-popover">
+                {isMdDoc && activePath && (
+                  <>
+                    <div className="settings-section">
+                      <div className="settings-label">Note view</div>
+                      <div className="segmented-control">
+                        <button
+                          type="button"
+                          className={editorMode === 'live' ? 'active' : ''}
+                          onClick={() => setEditorMode('live')}
+                        >
+                          <Edit3 size={12} />
+                          <span>Live</span>
+                        </button>
+                        <button
+                          type="button"
+                          className={editorMode === 'read' ? 'active' : ''}
+                          onClick={() => setEditorMode('read')}
+                        >
+                          <BookOpen size={12} />
+                          <span>Read</span>
+                        </button>
+                        <button
+                          type="button"
+                          className={editorMode === 'source' ? 'active' : ''}
+                          onClick={() => setEditorMode('source')}
+                        >
+                          <Code2 size={12} />
+                          <span>Source</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="settings-section">
+                      <div className="menu-action-row">
+                        <button
+                          type="button"
+                          className={`btn btn-ghost btn-sm menu-action-btn ${showToc ? 'active' : ''}`}
+                          onClick={() => {
+                            setShowToc((v) => !v);
+                            setShowSettings(false);
+                          }}
+                        >
+                          <List size={14} />
+                          <span>{showToc ? 'Hide outline' : 'Outline'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm menu-action-btn"
+                          onClick={() => {
+                            const name = activePath.split('/').pop() ?? activePath;
+                            setPropertiesTarget({
+                              path: activePath,
+                              name,
+                              source: activeContent,
+                              mtime: activeMtime,
+                            });
+                            setShowSettings(false);
+                          }}
+                        >
+                          <SlidersHorizontal size={14} />
+                          <span>Properties</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="settings-section">
+                      <div className="settings-label">
+                        Rate note {activeNoteRating !== null && <span>{activeNoteRating}/7</span>}
+                      </div>
+                      <div className="rating-picker compact">
+                        {[1, 2, 3, 4, 5, 6, 7].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            className={`rating-pill ${activeNoteRating === n ? 'active' : ''}`}
+                            onClick={() => {
+                              void handleQuickRate(activeNoteRating === n ? null : n);
+                              setShowSettings(false);
+                            }}
+                          >
+                            {n}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="menu-divider" />
+                  </>
+                )}
+
                 <div className="settings-section">
                   <div className="settings-label">Theme</div>
                   <div className="segmented-control">
@@ -1405,29 +1567,39 @@ export function App() {
                     }
                   />
                 </div>
+
+                <div className="menu-divider" />
+
+                <div className="settings-section">
+                  <div className="menu-action-row">
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm menu-action-btn"
+                      onClick={() => {
+                        setShowSettings(false);
+                        void handleRefreshVault();
+                      }}
+                    >
+                      <RefreshCw size={13} />
+                      <span>Refresh</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm menu-action-btn"
+                      onClick={() => {
+                        setShowSettings(false);
+                        setShowVaultPicker(true);
+                      }}
+                      title="Switch vault"
+                    >
+                      <FolderKanban size={13} />
+                      <span>{adapter.vaultName}</span>
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
           </div>
-
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => void handleRefreshVault()}
-            title="Refresh vault"
-            aria-label="Refresh vault"
-          >
-            <RefreshCw size={14} />
-          </button>
-
-          <button
-            type="button"
-            className="vault-pill"
-            onClick={() => setShowVaultPicker(true)}
-            title="Switch vault"
-          >
-            <FolderKanban size={13} />
-            <span>{adapter.vaultName}</span>
-          </button>
         </div>
       </header>
 
@@ -1677,26 +1849,21 @@ export function App() {
               suggestedNoteTags={tagSuggestions.noteTags}
               suggestedTaskTags={tagSuggestions.taskTags}
               settings={settings}
+              mode={editorMode}
+              showToc={showToc}
               initialScrollTop={progressMap[activePath]?.scrollTop}
               targetHeading={activeHeading}
-              saveStatus={saveStatus}
+              targetLine={activeLine}
+              navNonce={navNonce}
               saveError={saveError}
+              onChangeMode={setEditorMode}
               onChangeContent={handleChangeContent}
-              onOpenProperties={() => {
-                const name = activePath.split('/').pop() ?? activePath;
-                setPropertiesTarget({
-                  path: activePath,
-                  name,
-                  source: activeContent,
-                  mtime: activeMtime,
-                });
-              }}
               onToggleUnread={(note) => void handleToggleUnread(note)}
               onQuickRate={(r) => void handleQuickRate(r)}
               onAddTag={(tag) => void handleAddTag(activePath, tag)}
               onRemoveTag={(tag) => void handleRemoveTag(activePath, tag)}
               onNavigateWikilink={(t) => void handleNavigateWikilink(t)}
-              onNavigatePath={(p, h) => void openPath(p, { heading: h })}
+              onNavigatePath={(p, h, l) => void openPath(p, { heading: h, line: l })}
               onOpenDailyDate={(d) => void openDailyDate(d)}
               onToggleVaultTask={handleToggleVaultTask}
               onEditVaultTask={handleEditVaultTask}

@@ -33,11 +33,12 @@ import {
   foldService,
   foldable,
   foldedRanges,
+  indentUnit,
   unfoldEffect,
 } from '@codemirror/language';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import type { VaultAdapter, VaultEntry, VaultTask } from '../types';
-import { buildNoteHref, buildTargetHref } from '../lib/markdown';
+import { buildNoteHref, buildTargetHref, slugifyHeading } from '../lib/markdown';
 import { formatLocalDate } from '../lib/tasks';
 import { isModifiedClick, resolveVaultTarget } from '../lib/vaultUtils';
 import { TasksBlockView } from './TasksBlockView';
@@ -51,12 +52,18 @@ interface LiveCallbacks {
   suggestedTaskTags?: string[];
   onChange: (nextBody: string, immediate?: boolean) => void;
   onNavigateWikilink: (target: string) => void;
-  onNavigatePath: (path: string, heading?: string | null) => void;
+  onNavigatePath: (path: string, heading?: string | null, line?: number | null) => void;
   onOpenDailyDate: (dateStr: string) => void;
   onToggleVaultTask: (task: VaultTask) => Promise<void>;
   onEditVaultTask?: (task: VaultTask, nextDescription: string) => Promise<void>;
   onCancelVaultTask?: (task: VaultTask) => Promise<void>;
   onScanTasks?: () => void;
+}
+
+export interface LiveScrollTarget {
+  line?: number | null;
+  heading?: string | null;
+  nonce: number;
 }
 
 interface LiveMarkdownEditorProps extends LiveCallbacks {
@@ -65,6 +72,7 @@ interface LiveMarkdownEditorProps extends LiveCallbacks {
   fontClass: string;
   fontSize: number;
   lineWidth: number;
+  scrollTarget?: LiveScrollTarget | null;
 }
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i;
@@ -73,6 +81,30 @@ const TASK_LINE_RE = /^([ \t]*(?:>[ \t]*)*)(?:[-*+]|\d+\.)\s+\[(.)\](\s+)(.*)$/;
 
 const refreshWidgetsEffect = StateEffect.define<number>();
 const editTasksBlockEffect = StateEffect.define<number | null>();
+const highlightLineEffect = StateEffect.define<number | null>();
+
+const highlightLineField = StateField.define<DecorationSet>({
+  create() {
+    return Decoration.none;
+  },
+  update(decos, tr) {
+    let next = tr.docChanged ? decos.map(tr.changes) : decos;
+    for (const eff of tr.effects) {
+      if (eff.is(highlightLineEffect)) {
+        if (eff.value == null || eff.value < 0 || eff.value > tr.state.doc.length) {
+          next = Decoration.none;
+        } else {
+          const line = tr.state.doc.lineAt(eff.value);
+          next = Decoration.set([
+            Decoration.line({ class: 'cm-obs-target-flash' }).range(line.from),
+          ]);
+        }
+      }
+    }
+    return next;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
 
 function selectionTouches(state: EditorState, from: number, to: number): boolean {
   for (const r of state.selection.ranges) {
@@ -887,14 +919,42 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
     const { doc } = state;
 
     const fencedLines = new Set<number>();
+    const listDepths = new Map<number, number>();
+    const indentStack: { cols: number; depth: number }[] = [];
     let inFence = false;
     for (let ln = 1; ln <= doc.lines; ln++) {
       const txt = doc.line(ln).text;
       if (/^[ \t]*(?:>[ \t]*)?(?:```|~~~)/.test(txt)) {
         fencedLines.add(ln);
         inFence = !inFence;
+        if (measureIndentWidth(txt) === 0) {
+          indentStack.length = 0;
+        }
       } else if (inFence) {
         fencedLines.add(ln);
+      } else {
+        const listHit = /^([ \t]*)(?:[-*+]|\d+\.)\s+/.exec(txt);
+        if (listHit) {
+          const cols = measureIndentWidth(listHit[1]);
+          if (cols === 0) {
+            indentStack.length = 0;
+            indentStack.push({ cols: 0, depth: 0 });
+            listDepths.set(ln, 0);
+          } else {
+            while (indentStack.length > 0 && indentStack[indentStack.length - 1].cols >= cols) {
+              indentStack.pop();
+            }
+            const parentDepth =
+              indentStack.length > 0
+                ? indentStack[indentStack.length - 1].depth
+                : Math.max(0, Math.round(cols / 4) - 1);
+            const depth = parentDepth + 1;
+            indentStack.push({ cols, depth });
+            listDepths.set(ln, depth);
+          }
+        } else if (txt.trim() !== '' && measureIndentWidth(txt) === 0) {
+          indentStack.length = 0;
+        }
       }
     }
 
@@ -964,6 +1024,22 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
           );
         }
 
+        // Uniform Obsidian-style list indentation + subtle vertical guide lines
+        const listDepth = listDepths.get(line.number);
+        const leadingWsLen =
+          listDepth !== undefined ? (text.match(/^[ \t]*/)?.[0].length ?? 0) : 0;
+        if (listDepth !== undefined) {
+          items.push(
+            Decoration.line({
+              class: listDepth > 0 ? 'cm-obs-list-line cm-obs-list-nested' : 'cm-obs-list-line',
+              attributes: { style: `--list-depth: ${listDepth}` },
+            }).range(line.from),
+          );
+          if (leadingWsLen > 0) {
+            items.push(Decoration.replace({}).range(line.from, line.from + leadingWsLen));
+          }
+        }
+
         // Task checkboxes (- [ ], - [x], - [-], - [/]) + optional hover fold chevron
         const taskMatch = /^([ \t]*(?:>[ \t]*)*(?:[-*+]|\d+\.)\s+)(\[(.)\])(\s+)/.exec(text);
         if (taskMatch) {
@@ -975,14 +1051,17 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
           if (isDone || isCancelled) {
             items.push(Decoration.line({ class: 'cm-md-task-done' }).range(line.from));
           }
-          const indentLen = (text.match(/^[ \t]*/)?.[0] ?? '').length;
           if (foldable(state, line.from, line.to)) {
             const folded = isLineFolded(state, line.to);
+            const anchorPos =
+              listDepth !== undefined
+                ? line.from
+                : line.from + (text.match(/^[ \t]*/)?.[0].length ?? 0);
             items.push(
               Decoration.widget({
                 widget: new LineFoldWidget(folded, line.from, line.to),
                 side: -1,
-              }).range(line.from + indentLen),
+              }).range(anchorPos),
             );
           }
           if (!selectionTouches(state, bracketFrom, bracketTo)) {
@@ -1011,7 +1090,7 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
                 Decoration.widget({
                   widget: new LineFoldWidget(folded, line.from, line.to),
                   side: -1,
-                }).range(bulletFrom),
+                }).range(line.from),
               );
             }
           } else {
@@ -1023,7 +1102,7 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
                 Decoration.widget({
                   widget: new LineFoldWidget(folded, line.from, line.to),
                   side: -1,
-                }).range(line.from + orderedMatch[1].length),
+                }).range(line.from),
               );
             }
           }
@@ -1178,7 +1257,7 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
       }
     }
 
-    items.sort((a, b) => a.from - b.from || a.to - b.to);
+    items.sort((a, b) => a.from - b.from || a.value.startSide - b.value.startSide || a.to - b.to);
 
     const replaceRanges: [number, number][] = [];
     for (const r of items) {
@@ -1224,8 +1303,17 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
 }
 
 export function LiveMarkdownEditor(props: LiveMarkdownEditorProps) {
-  const { notePath, body, fontClass, fontSize, lineWidth, allTasks, tasksIndexing, entries } =
-    props;
+  const {
+    notePath,
+    body,
+    fontClass,
+    fontSize,
+    lineWidth,
+    allTasks,
+    tasksIndexing,
+    entries,
+    scrollTarget,
+  } = props;
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const versionRef = useRef(0);
@@ -1244,11 +1332,14 @@ export function LiveMarkdownEditor(props: LiveMarkdownEditorProps) {
     const state = EditorState.create({
       doc: body,
       extensions: [
+        EditorState.tabSize.of(4),
+        indentUnit.of('\t'),
         history(),
         markdownFoldService,
         codeFolding({
           placeholderText: '…',
         }),
+        highlightLineField,
         keymap.of([
           {
             key: 'Mod-s',
@@ -1335,6 +1426,102 @@ export function LiveMarkdownEditor(props: LiveMarkdownEditorProps) {
       effects: refreshWidgetsEffect.of(versionRef.current),
     });
   }, [allTasks, tasksIndexing, entries]);
+
+  // Jump directly to a specific line or heading (e.g. clicking a task backlink or [[Note#Heading]])
+  useEffect(() => {
+    if (!scrollTarget || (!scrollTarget.line && !scrollTarget.heading)) return;
+    const view = viewRef.current;
+    if (!view) return;
+
+    const doc = view.state.doc;
+    let targetLineNum: number | null = null;
+
+    if (scrollTarget.line && scrollTarget.line >= 1) {
+      targetLineNum = Math.min(scrollTarget.line, doc.lines);
+    }
+
+    if (targetLineNum === null && scrollTarget.heading) {
+      const wanted = scrollTarget.heading.trim().toLowerCase();
+      const wantedSlug = slugifyHeading(scrollTarget.heading);
+      for (let ln = 1; ln <= doc.lines; ln++) {
+        const m = /^(#{1,6})\s+(.+?)\s*$/.exec(doc.line(ln).text);
+        if (!m) continue;
+        const hText = m[2].replace(/\s+#+\s*$/, '').trim();
+        if (hText.toLowerCase() === wanted || slugifyHeading(hText) === wantedSlug) {
+          targetLineNum = ln;
+          break;
+        }
+      }
+    }
+
+    if (targetLineNum === null) return;
+    const lineObj = doc.line(targetLineNum);
+
+    // Unfold any collapsed blocks that enclose the target line
+    const unfoldEffects: StateEffect<unknown>[] = [];
+    foldedRanges(view.state).between(0, lineObj.to, (from, to) => {
+      if (from <= lineObj.from && to >= lineObj.from) {
+        unfoldEffects.push(unfoldEffect.of({ from, to }));
+      }
+    });
+
+    const leadWs = lineObj.text.match(/^[ \t]*/)?.[0].length ?? 0;
+    const caretPos = Math.min(lineObj.from + leadWs, lineObj.to);
+
+    view.dispatch({
+      selection: EditorSelection.cursor(caretPos),
+      effects: [...unfoldEffects, highlightLineEffect.of(lineObj.from)],
+    });
+
+    const scrollToLine = (behavior: ScrollBehavior) => {
+      const v = viewRef.current;
+      if (!v || targetLineNum === null || targetLineNum > v.state.doc.lines) return;
+      const target = v.state.doc.line(targetLineNum);
+      const scrollContainer = v.dom.closest('.reader-scroll') as HTMLElement | null;
+      if (!scrollContainer) {
+        v.dispatch({ effects: EditorView.scrollIntoView(target.from, { y: 'center' }) });
+        return;
+      }
+
+      const containerRect = scrollContainer.getBoundingClientRect();
+      const domInfo = v.domAtPos(target.from);
+      const domEl = (
+        domInfo.node.nodeType === 1
+          ? (domInfo.node as HTMLElement)
+          : domInfo.node.parentElement
+      )?.closest('.cm-line') as HTMLElement | null;
+
+      if (domEl && domEl.getBoundingClientRect().height > 0) {
+        const lineRect = domEl.getBoundingClientRect();
+        const desiredTop =
+          scrollContainer.scrollTop +
+          (lineRect.top - containerRect.top) -
+          scrollContainer.clientHeight * 0.35;
+        scrollContainer.scrollTo({ top: Math.max(0, desiredTop), behavior });
+      } else {
+        const block = v.lineBlockAt(target.from);
+        const contentRect = v.contentDOM.getBoundingClientRect();
+        const contentTopInScroll =
+          scrollContainer.scrollTop + (contentRect.top - containerRect.top);
+        const desiredTop =
+          contentTopInScroll + block.top - scrollContainer.clientHeight * 0.35;
+        scrollContainer.scrollTo({ top: Math.max(0, desiredTop), behavior });
+      }
+    };
+
+    const raf = window.requestAnimationFrame(() => scrollToLine('smooth'));
+    const settleTimer = window.setTimeout(() => scrollToLine('auto'), 240);
+    const clearHighlightTimer = window.setTimeout(() => {
+      const v = viewRef.current;
+      if (v) v.dispatch({ effects: highlightLineEffect.of(null) });
+    }, 2300);
+
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(settleTimer);
+      window.clearTimeout(clearHighlightTimer);
+    };
+  }, [notePath, scrollTarget?.nonce, scrollTarget?.line, scrollTarget?.heading]);
 
   return (
     <div

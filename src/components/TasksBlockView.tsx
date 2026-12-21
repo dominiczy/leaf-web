@@ -37,7 +37,7 @@ interface TasksBlockViewProps {
   onToggleTask: (task: VaultTask) => Promise<void>;
   onEditTask?: (task: VaultTask, nextDescription: string) => Promise<void>;
   onCancelTask?: (task: VaultTask) => Promise<void>;
-  onNavigatePath: (path: string, heading?: string | null) => void;
+  onNavigatePath: (path: string, heading?: string | null, line?: number | null) => void;
   onNavigateWikilink: (target: string) => void;
 }
 
@@ -122,7 +122,6 @@ export function TasksBlockView({
   indexing,
   entries,
   suggestedTaskTags = [],
-  onScanTasks,
   onToggleTask,
   onEditTask,
   onCancelTask,
@@ -212,7 +211,8 @@ export function TasksBlockView({
 
   const renderTaskRow = (task: VaultTask) => {
     const fileName = task.path.split('/').pop()?.replace(/\.md$/i, '') ?? task.path;
-    const href = buildNoteHref(task.path, task.heading || null);
+    const targetLine = task.lineNumber + 1;
+    const href = buildNoteHref(task.path, task.heading || null, targetLine);
     const isChecked = task.statusType === 'DONE';
     const isCancelled = task.statusType === 'CANCELLED';
     const isEditing = editingId === task.id;
@@ -409,7 +409,7 @@ export function TasksBlockView({
               onClick={(e) => {
                 if (isModifiedClick(e)) return;
                 e.preventDefault();
-                onNavigatePath(task.path, task.heading || null);
+                onNavigatePath(task.path, task.heading || null, targetLine);
               }}
             >
               <ExternalLink size={11} />
@@ -462,16 +462,6 @@ export function TasksBlockView({
           {indexing && <span className="tasks-indexing-hint">(syncing vault tasks…)</span>}
         </span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-          {onScanTasks && !indexing && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-xs"
-              onClick={onScanTasks}
-              title="Rescan vault folders for tasks"
-            >
-              Scan tasks
-            </button>
-          )}
           <button
             type="button"
             className="icon-btn-xs"

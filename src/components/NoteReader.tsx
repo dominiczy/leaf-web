@@ -1,14 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BookOpen,
   Check,
   Clock,
-  Code2,
-  Edit3,
   ExternalLink,
-  List,
-  Save,
-  SlidersHorizontal,
   Star,
 } from 'lucide-react';
 import type {
@@ -40,7 +34,7 @@ import { LiveMarkdownEditor } from './LiveMarkdownEditor';
 import { TagPickerButton } from './TagPickerButton';
 import { TasksBlockView } from './TasksBlockView';
 
-type EditorMode = 'live' | 'read' | 'source';
+export type EditorMode = 'live' | 'read' | 'source';
 
 interface NoteReaderProps {
   adapter: VaultAdapter;
@@ -52,18 +46,21 @@ interface NoteReaderProps {
   suggestedNoteTags: string[];
   suggestedTaskTags: string[];
   settings: ReaderSettings;
+  mode: EditorMode;
+  showToc: boolean;
   initialScrollTop?: number;
   targetHeading?: string | null;
-  saveStatus: 'saved' | 'saving' | 'dirty' | 'error';
+  targetLine?: number | null;
+  navNonce?: number;
   saveError: string | null;
+  onChangeMode: (mode: EditorMode) => void;
   onChangeContent: (next: string, immediate?: boolean) => void;
-  onOpenProperties: () => void;
   onToggleUnread: (note: NoteMetadata) => void;
   onQuickRate: (rating: number | null) => void;
   onAddTag: (tag: string) => void;
   onRemoveTag: (tag: string) => void;
   onNavigateWikilink: (target: string) => void;
-  onNavigatePath: (path: string, heading?: string | null) => void;
+  onNavigatePath: (path: string, heading?: string | null, line?: number | null) => void;
   onOpenDailyDate: (dateStr: string) => void;
   onToggleVaultTask: (task: VaultTask) => Promise<void>;
   onEditVaultTask?: (task: VaultTask, nextDescription: string) => Promise<void>;
@@ -82,12 +79,15 @@ export function NoteReader({
   suggestedNoteTags,
   suggestedTaskTags,
   settings,
+  mode,
+  showToc,
   initialScrollTop,
   targetHeading,
-  saveStatus,
+  targetLine,
+  navNonce,
   saveError,
+  onChangeMode,
   onChangeContent,
-  onOpenProperties,
   onToggleUnread,
   onQuickRate,
   onAddTag,
@@ -101,8 +101,6 @@ export function NoteReader({
   onScanTasks,
   onScrollProgress,
 }: NoteReaderProps) {
-  const [mode, setMode] = useState<EditorMode>('live');
-  const [showToc, setShowToc] = useState(false);
   const [showRatePopover, setShowRatePopover] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -126,6 +124,21 @@ export function NoteReader({
     const bodyStart = content.length - split.body.length;
     return content.slice(0, bodyStart);
   }, [content, split]);
+
+  const frontmatterLineOffset = useMemo(
+    () => (frontmatterPrefix ? frontmatterPrefix.split('\n').length - 1 : 0),
+    [frontmatterPrefix],
+  );
+
+  const scrollTarget = useMemo(() => {
+    if (!targetLine && !targetHeading) return null;
+    const bodyLine = targetLine ? Math.max(1, targetLine - frontmatterLineOffset) : null;
+    return {
+      line: bodyLine,
+      heading: targetHeading ?? null,
+      nonce: navNonce ?? 0,
+    };
+  }, [targetLine, targetHeading, frontmatterLineOffset, navNonce]);
 
   const parsed = useMemo(() => parseMarkdownNote(content, basename), [content, basename]);
   const rendered = useMemo(
@@ -152,9 +165,8 @@ export function NoteReader({
     return segments;
   }, [rendered.html]);
 
-  // Reset per-note UI state when switching notes (always start in directly editable Live mode!)
+  // Reset per-note UI state when switching notes
   useEffect(() => {
-    setMode('live');
     setShowRatePopover(false);
     restoredForPath.current = null;
   }, [notePath]);
@@ -167,12 +179,12 @@ export function NoteReader({
         onChangeContent(content, true);
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'e') {
         e.preventDefault();
-        setMode((prev) => (prev === 'source' ? 'live' : 'source'));
+        onChangeMode(mode === 'source' ? 'live' : 'source');
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [content, onChangeContent]);
+  }, [content, mode, onChangeContent, onChangeMode]);
 
   useEffect(() => {
     if (mode === 'source') editorRef.current?.focus();
@@ -207,23 +219,37 @@ export function NoteReader({
     };
   }, [rendered.html, mode, adapter, entries, currentFolder]);
 
-  // Scroll to target heading or restore previous reading position
+  // Scroll to target heading/line or restore previous reading position
   useEffect(() => {
-    if (mode === 'source' || !scrollRef.current) return;
-    if (targetHeading && mode === 'read' && articleRef.current) {
-      const slug = slugifyHeading(targetHeading);
-      const headingEl = articleRef.current.querySelector(`[id="${CSS.escape(slug)}"]`);
-      if (headingEl) {
-        headingEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        restoredForPath.current = notePath;
-        return;
+    if (mode === 'source') {
+      if (targetLine && editorRef.current) {
+        const lines = content.split(/\r?\n/);
+        const clamped = Math.max(1, Math.min(targetLine, lines.length));
+        let offset = 0;
+        for (let i = 0; i < clamped - 1; i++) offset += lines[i].length + 1;
+        editorRef.current.focus();
+        editorRef.current.setSelectionRange(offset, offset + (lines[clamped - 1]?.length ?? 0));
       }
+      return;
+    }
+    if (!scrollRef.current) return;
+    if (targetLine || targetHeading) {
+      if (mode === 'read' && articleRef.current && targetHeading) {
+        const slug = slugifyHeading(targetHeading);
+        const headingEl = articleRef.current.querySelector(`[id="${CSS.escape(slug)}"]`);
+        if (headingEl) {
+          headingEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }
+      // In Live mode, LiveMarkdownEditor handles exact line/heading scrolling & flash highlight
+      restoredForPath.current = notePath;
+      return;
     }
     if (restoredForPath.current !== notePath) {
       restoredForPath.current = notePath;
       scrollRef.current.scrollTop = initialScrollTop ?? 0;
     }
-  }, [notePath, targetHeading, initialScrollTop, mode, rendered.html]);
+  }, [notePath, targetHeading, targetLine, navNonce, initialScrollTop, mode, rendered.html, content]);
 
   const handleScroll = () => {
     const el = scrollRef.current;
@@ -308,133 +334,6 @@ export function NoteReader({
 
   return (
     <div className="reader-shell">
-      {/* Note Action Sub-bar */}
-      <div className="note-subbar">
-        <div className="note-breadcrumb" title={notePath}>
-          {currentFolder && <span className="breadcrumb-folder">{currentFolder} / </span>}
-          <span className="breadcrumb-name">{basename}</span>
-        </div>
-
-        <div className="note-actions">
-          {saveStatus === 'saving' && <span className="save-pill">Saving…</span>}
-          {saveStatus === 'dirty' && <span className="save-pill muted">Unsaved</span>}
-          {saveStatus === 'error' && (
-            <span className="save-pill error" title={saveError ?? ''}>
-              Save failed
-            </span>
-          )}
-
-          {(isClipping || isUnread) && (
-            <button
-              type="button"
-              className={`btn btn-sm ${isUnread ? 'btn-accent-soft' : 'btn-ghost'}`}
-              onClick={() => onToggleUnread(noteMetaStub)}
-              title={isUnread ? 'Mark as read (removes #unread)' : 'Mark as unread'}
-            >
-              <Check size={14} />
-              <span>{isUnread ? 'Mark read' : 'Read'}</span>
-            </button>
-          )}
-
-          {/* Quick 1–7 Rating popover */}
-          <div className="popover-anchor">
-            <button
-              type="button"
-              className={`btn btn-sm ${rating !== null ? 'btn-rating-active' : 'btn-ghost'}`}
-              onClick={() => setShowRatePopover((v) => !v)}
-              title="Rate note (1–7)"
-            >
-              <Star size={14} fill={rating !== null ? 'currentColor' : 'none'} />
-              <span>{rating !== null ? `${rating}/7` : 'Rate'}</span>
-            </button>
-            {showRatePopover && (
-              <div className="popover-card rate-popover">
-                <div className="rate-popover-label">{ratingKey}</div>
-                <div className="rating-picker compact">
-                  {[1, 2, 3, 4, 5, 6, 7].map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      className={`rating-pill ${rating === n ? 'active' : ''}`}
-                      onClick={() => {
-                        setShowRatePopover(false);
-                        onQuickRate(rating === n ? null : n);
-                      }}
-                    >
-                      {n}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={onOpenProperties}
-            title="Edit YAML Properties"
-          >
-            <SlidersHorizontal size={14} />
-            <span className="hide-xs">Properties</span>
-          </button>
-
-          {mode !== 'source' && rendered.headings.length > 1 && (
-            <button
-              type="button"
-              className={`icon-btn ${showToc ? 'active' : ''}`}
-              onClick={() => setShowToc((v) => !v)}
-              title="Table of Contents"
-              aria-label="Toggle Table of Contents"
-            >
-              <List size={15} />
-            </button>
-          )}
-
-          {saveStatus === 'dirty' && (
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => onChangeContent(content, true)}
-              title="Save now (Cmd/Ctrl+S)"
-            >
-              <Save size={14} />
-            </button>
-          )}
-
-          {/* Live (formatted & directly editable) | Read | Source */}
-          <div className="mode-pill-group" role="group" aria-label="Editor mode">
-            <button
-              type="button"
-              className={`mode-pill ${mode === 'live' ? 'active' : ''}`}
-              onClick={() => setMode('live')}
-              title="Live Preview — formatted & directly editable"
-            >
-              <Edit3 size={12} />
-              <span>Live</span>
-            </button>
-            <button
-              type="button"
-              className={`mode-pill ${mode === 'read' ? 'active' : ''}`}
-              onClick={() => setMode('read')}
-              title="Pure Reading view"
-            >
-              <BookOpen size={12} />
-              <span className="hide-xs">Read</span>
-            </button>
-            <button
-              type="button"
-              className={`mode-pill ${mode === 'source' ? 'active' : ''}`}
-              onClick={() => setMode('source')}
-              title="Raw Markdown & YAML Source (Cmd/Ctrl+E)"
-            >
-              <Code2 size={12} />
-              <span className="hide-xs">Source</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
       {saveError && <div className="alert-error banner">{saveError}</div>}
 
       <div className="reader-body-layout">
@@ -461,6 +360,11 @@ export function NoteReader({
             >
               {/* Clean article header from frontmatter (hidden raw YAML!) */}
               <header className="article-header">
+                {currentFolder && (
+                  <div className="article-folder-crumb" title={notePath}>
+                    {currentFolder.split('/').join(' / ')}
+                  </div>
+                )}
                 <h1 className="article-title">{parsed.title || basename}</h1>
                 <div className="article-meta">
                   {author && <span className="article-author">{author}</span>}
@@ -479,6 +383,50 @@ export function NoteReader({
                     >
                       <ExternalLink size={12} /> {sourceDomain || 'Source'}
                     </a>
+                  )}
+                  {(isClipping || isUnread) && (
+                    <button
+                      type="button"
+                      className={`btn btn-xs ${isUnread ? 'btn-accent-soft' : 'btn-ghost'}`}
+                      onClick={() => onToggleUnread(noteMetaStub)}
+                      title={isUnread ? 'Mark as read (removes #unread)' : 'Mark as unread'}
+                    >
+                      <Check size={12} />
+                      <span>{isUnread ? 'Mark read' : 'Read'}</span>
+                    </button>
+                  )}
+                  {(isClipping || rating !== null) && (
+                    <div className="popover-anchor">
+                      <button
+                        type="button"
+                        className={`btn btn-xs ${rating !== null ? 'btn-rating-active' : 'btn-ghost'}`}
+                        onClick={() => setShowRatePopover((v) => !v)}
+                        title="Rate note (1–7)"
+                      >
+                        <Star size={12} fill={rating !== null ? 'currentColor' : 'none'} />
+                        <span>{rating !== null ? `${rating}/7` : 'Rate'}</span>
+                      </button>
+                      {showRatePopover && (
+                        <div className="popover-card rate-popover">
+                          <div className="rate-popover-label">{ratingKey}</div>
+                          <div className="rating-picker compact">
+                            {[1, 2, 3, 4, 5, 6, 7].map((n) => (
+                              <button
+                                key={n}
+                                type="button"
+                                className={`rating-pill ${rating === n ? 'active' : ''}`}
+                                onClick={() => {
+                                  setShowRatePopover(false);
+                                  onQuickRate(rating === n ? null : n);
+                                }}
+                              >
+                                {n}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
 
@@ -529,6 +477,7 @@ export function NoteReader({
                   fontClass={fontClass}
                   fontSize={settings.fontSize}
                   lineWidth={settings.lineWidth}
+                  scrollTarget={scrollTarget}
                   onChange={(nextBody, immediate) =>
                     onChangeContent(frontmatterPrefix + nextBody, immediate)
                   }

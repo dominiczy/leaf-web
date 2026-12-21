@@ -940,8 +940,8 @@ kbd {
   border-radius: 9px;
   background: var(--bg-surface);
   font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif;
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: 15.5px;
+  line-height: 1.55;
   overflow: visible;
 }
 
@@ -949,11 +949,11 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 7px 12px;
+  padding: 8px 14px;
   background: var(--bg-sidebar);
   border-bottom: 1px solid var(--border-subtle);
   border-radius: 9px 9px 0 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-secondary);
 }
 
@@ -971,61 +971,67 @@ kbd {
 
 .tasks-query-source {
   margin: 0;
-  padding: 10px 12px;
+  padding: 10px 14px;
   border-radius: 0;
   border: none;
   border-bottom: 1px solid var(--border-subtle);
-  font-size: 11.5px;
+  font-size: 12.5px;
 }
 
 .tasks-widget-body {
-  padding: 8px 14px 12px;
+  padding: 10px 16px 14px;
 }
 
 .tasks-empty {
   padding: 12px 14px;
-  font-size: 13px;
+  font-size: 14.5px;
   color: var(--text-muted);
 }
 
 .tasks-group.depth-0 + .tasks-group.depth-0 {
-  margin-top: 10px;
+  margin-top: 12px;
 }
 
 .tasks-group.depth-1 {
-  margin-left: 12px;
-  margin-top: 6px;
+  margin-left: 14px;
+  margin-top: 8px;
 }
 
 .tasks-group-heading {
   font-weight: 650;
   color: var(--text-primary);
-  margin: 4px 0;
+  margin: 5px 0;
 }
 
 .tasks-group-heading.level-0 {
-  font-size: 13.5px;
+  font-size: 15px;
   border-bottom: 1px solid var(--border-subtle);
-  padding-bottom: 3px;
+  padding-bottom: 4px;
 }
 
 .tasks-group-heading.level-1 {
-  font-size: 12.5px;
+  font-size: 14px;
   color: var(--text-secondary);
 }
 
 .tasks-widget-list {
   list-style: none;
-  margin: 4px 0 0;
+  margin: 5px 0 0;
   padding: 0;
 }
 
 .tasks-widget-item {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
-  padding: 4px 0;
-  font-size: 13.5px;
+  gap: 8px;
+  padding: 5px 0;
+  font-size: 15.5px;
+}
+
+.tasks-widget-item .task-checkbox {
+  width: 16px;
+  height: 16px;
+  margin-top: 4px;
 }
 
 .tasks-widget-item.done .tasks-widget-desc {
@@ -1043,8 +1049,8 @@ kbd {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  margin-left: 7px;
-  font-size: 11.5px;
+  margin-left: 8px;
+  font-size: 13px;
   color: var(--text-muted);
   text-decoration: none;
   vertical-align: baseline;
@@ -2453,12 +2459,48 @@ kbd {
   position: relative;
 }
 
+.live-editor-host .cm-line.cm-obs-list-line {
+  padding-left: calc(var(--list-depth, 0) * 32px);
+}
+
+.live-editor-host .cm-line.cm-obs-list-nested {
+  background-image: repeating-linear-gradient(
+    to right,
+    transparent 0,
+    transparent 6px,
+    var(--border-subtle) 6px,
+    var(--border-subtle) 7px,
+    transparent 7px,
+    transparent 32px
+  );
+  background-size: calc(var(--list-depth, 0) * 32px) 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+}
+
+@keyframes obs-target-flash {
+  0% {
+    background-color: var(--accent-soft);
+  }
+  70% {
+    background-color: var(--accent-soft);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.live-editor-host .cm-line.cm-obs-target-flash {
+  border-radius: 5px;
+  animation: obs-target-flash 2.2s ease-out forwards;
+}
+
 .cm-obs-bullet-wrap {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 0.7em;
+  width: 14px;
   height: 1em;
   vertical-align: middle;
 }
@@ -2976,6 +3018,49 @@ kbd {
   font-size: 12.5px;
   color: var(--text-muted);
   line-height: 1.5;
+}
+
+.article-folder-crumb {
+  font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif;
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+  letter-spacing: 0.01em;
+}
+
+.unified-menu-popover {
+  width: 272px;
+  max-height: calc(100vh - 64px);
+  overflow-y: auto;
+}
+
+.menu-divider {
+  height: 1px;
+  background: var(--border-subtle);
+  margin: 10px 0;
+}
+
+.menu-action-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.menu-action-btn {
+  flex: 1;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu-action-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-text);
 }
 
 @media (max-width: 899px) {
