@@ -1024,6 +1024,155 @@ export function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, [adapter, openPath, openDailyDate, openClippingsHome]);
 
+  // Keep fresh refs for lightweight external-edit polling (Obsidian / scripts / sync)
+  const activePathRef = useRef(activePath);
+  activePathRef.current = activePath;
+  const activeContentRef = useRef(activeContent);
+  activeContentRef.current = activeContent;
+  const activeMtimeRef = useRef(activeMtime);
+  activeMtimeRef.current = activeMtime;
+  const saveStatusRef = useRef(saveStatus);
+  saveStatusRef.current = saveStatus;
+  const notesByPathRef = useRef(notesByPath);
+  notesByPathRef.current = notesByPath;
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
+  const dailyConfigRef = useRef(dailyConfig);
+  dailyConfigRef.current = dailyConfig;
+
+  // Automatically pick up external file edits on disk (every 2s while visible + immediately on focus)
+  useEffect(() => {
+    if (!adapter || adapter.mode === 'demo') return;
+    let cancelled = false;
+    let syncing = false;
+
+    const syncOnePath = async (targetPath: string) => {
+      if (!targetPath || cancelled) return;
+      const ext = targetPath.split('.').pop()?.toLowerCase() ?? '';
+      if (ext !== 'md' && ext !== 'base') return;
+
+      const isActive = activePathRef.current === targetPath;
+      if (isActive && saveStatusRef.current !== 'saved') return;
+
+      try {
+        const res = await adapter.readFile(targetPath);
+        if (cancelled) return;
+
+        // Re-check active guard after async read so we never overwrite freshly typed edits
+        const stillActive = activePathRef.current === targetPath;
+        if (stillActive && saveStatusRef.current !== 'saved') return;
+
+        const existingNote = notesByPathRef.current.get(targetPath);
+        const mtimeChanged =
+          stillActive
+            ? res.mtime !== activeMtimeRef.current || res.content !== activeContentRef.current
+            : !existingNote || res.mtime !== existingNote.mtime || res.size !== existingNote.size;
+
+        if (!mtimeChanged) return;
+
+        if (stillActive && res.content !== activeContentRef.current) {
+          setActiveContent(res.content);
+          setActiveMtime(res.mtime);
+        } else if (stillActive && res.mtime !== activeMtimeRef.current) {
+          setActiveMtime(res.mtime);
+        }
+
+        if (ext === 'md') {
+          const parts = targetPath.split('/');
+          const name = parts[parts.length - 1];
+          const folder = parts.slice(0, -1).join('/');
+          const entry: VaultEntry = {
+            path: targetPath,
+            name,
+            basename: name.replace(/\.md$/i, ''),
+            folder,
+            ext: 'md',
+            isDir: false,
+            ctime: res.ctime,
+            mtime: res.mtime,
+            size: res.size,
+          };
+          const meta = buildNoteMetadata(entry, res.content);
+          setNotesByPath((prev) => {
+            const next = new Map(prev);
+            next.set(targetPath, meta);
+            return next;
+          });
+          adapter.updateCachedNote?.(meta);
+        }
+      } catch {
+        // File might not exist yet (e.g. today's daily note) or temporarily locked; ignore
+      }
+    };
+
+    const runSync = async (includeRecentNotes: boolean) => {
+      if (cancelled || syncing || document.visibilityState !== 'visible') return;
+      syncing = true;
+      try {
+        const pathsToCheck: string[] = [];
+        if (activePathRef.current) pathsToCheck.push(activePathRef.current);
+
+        const todayPath = buildDailyDatePath(
+          formatLocalDate(new Date()),
+          entriesRef.current,
+          dailyConfigRef.current,
+        );
+        if (todayPath && !pathsToCheck.includes(todayPath)) {
+          pathsToCheck.push(todayPath);
+        }
+
+        for (const p of pathsToCheck) {
+          await syncOnePath(p);
+        }
+
+        // On tab focus (e.g. returning from Obsidian), also check recently modified indexed notes
+        if (includeRecentNotes && !cancelled) {
+          const seen = new Set(pathsToCheck);
+          const recentNotes = Array.from(notesByPathRef.current.values())
+            .filter((n) => !seen.has(n.path))
+            .sort((a, b) => (b.mtime || 0) - (a.mtime || 0))
+            .slice(0, 16);
+
+          const concurrency = 3;
+          let idx = 0;
+          const worker = async () => {
+            while (!cancelled && idx < recentNotes.length) {
+              const note = recentNotes[idx++];
+              await syncOnePath(note.path);
+            }
+          };
+          await Promise.all(
+            Array.from({ length: Math.min(concurrency, recentNotes.length) }, () => worker()),
+          );
+        }
+      } finally {
+        syncing = false;
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      void runSync(false);
+    }, 2000);
+
+    const onFocus = () => {
+      void runSync(true);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void runSync(true);
+      }
+    };
+
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [adapter]);
+
   const handleChooseLocalFolder = async () => {
     setPickerError(null);
     setPickerBusy(true);

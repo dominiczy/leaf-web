@@ -8,6 +8,7 @@ import {
   RangeSetBuilder,
   StateEffect,
   StateField,
+  Transaction,
   type ChangeSpec,
   type Range,
 } from '@codemirror/state';
@@ -1621,7 +1622,10 @@ export function LiveMarkdownEditor(props: LiveMarkdownEditorProps) {
           },
         }),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) {
+          if (
+            update.docChanged &&
+            !update.transactions.every((tr) => tr.annotation(Transaction.remote))
+          ) {
             cbRef.current.onChange(update.state.doc.toString(), false);
           }
           if (update.docChanged || update.selectionSet || update.focusChanged) {
@@ -1641,26 +1645,51 @@ export function LiveMarkdownEditor(props: LiveMarkdownEditorProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notePath]);
 
-  // Sync external body changes (e.g., toggling a task from TasksBlockView) without resetting cursor
+  // Sync external body changes (e.g., edits from Obsidian, Quick Capture, or TasksBlockView)
+  // via minimal diff + remote annotation so cursor, scroll, and saveStatus stay untouched!
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
     const current = view.state.doc.toString();
-    if (current !== body) {
-      view.dispatch({
-        changes: { from: 0, to: current.length, insert: body },
-      });
+    if (current === body) return;
+
+    let prefix = 0;
+    const minLen = Math.min(current.length, body.length);
+    while (prefix < minLen && current.charCodeAt(prefix) === body.charCodeAt(prefix)) {
+      prefix++;
     }
+    let suffix = 0;
+    while (
+      suffix < minLen - prefix &&
+      current.charCodeAt(current.length - 1 - suffix) === body.charCodeAt(body.length - 1 - suffix)
+    ) {
+      suffix++;
+    }
+
+    view.dispatch({
+      changes: {
+        from: prefix,
+        to: current.length - suffix,
+        insert: body.slice(prefix, body.length - suffix),
+      },
+      annotations: Transaction.remote.of(true),
+    });
   }, [body]);
 
-  // Refresh Tasks widgets ONLY when tasks/indexing actually change (not on every unrelated keystroke!)
+  // Refresh Tasks widgets whenever ANY task across the vault changes (status, tag, date, or text)
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    const sig = `${tasksIndexing}:${allTasks.length}:${allTasks
-      .slice(0, 80)
-      .map((t) => `${t.id}:${t.statusSymbol}:${t.description.length}`)
-      .join('|')}`;
+    let hash = 2166136261;
+    for (let i = 0; i < allTasks.length; i++) {
+      const t = allTasks[i];
+      const s = `${t.id}|${t.statusSymbol}|${t.description}`;
+      for (let j = 0; j < s.length; j++) {
+        hash ^= s.charCodeAt(j);
+        hash = Math.imul(hash, 16777619);
+      }
+    }
+    const sig = `${tasksIndexing}:${allTasks.length}:${hash >>> 0}`;
     if (sig === lastTasksSigRef.current) return;
     lastTasksSigRef.current = sig;
     versionRef.current += 1;
