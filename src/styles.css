@@ -2447,6 +2447,78 @@ kbd {
   caret-color: var(--accent);
 }
 
+/* Fold gutter for collapsible bullet blocks & headings (Obsidian style) */
+
+.live-editor-host .cm-gutters {
+  background: transparent;
+  border: none;
+  margin-left: -24px;
+  padding-right: 4px;
+  color: var(--text-muted);
+}
+
+.live-editor-host .cm-foldGutter .cm-gutterElement {
+  width: 20px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cm-fold-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+  transition: opacity 0.12s, background 0.12s, color 0.12s;
+}
+
+.cm-fold-chevron.open {
+  opacity: 0.28;
+}
+
+.live-editor-host .cm-editor:hover .cm-fold-chevron.open,
+.cm-fold-chevron.open:hover {
+  opacity: 0.9;
+}
+
+.cm-fold-chevron.closed {
+  opacity: 1;
+  color: var(--accent-text);
+}
+
+.cm-fold-chevron:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.live-editor-host .cm-foldPlaceholder {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-sidebar);
+  color: var(--text-muted);
+  font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.live-editor-host .cm-foldPlaceholder:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
 .live-editor-host .cm-line {
   padding: 1px 0;
 }
@@ -2592,7 +2664,9 @@ kbd {
 }
 
 .cm-live-image-wrap {
-  margin: 8px 0 12px;
+  margin: 0;
+  padding: 8px 0 12px;
+  display: flow-root;
 }
 
 .cm-live-image {
@@ -2604,12 +2678,18 @@ kbd {
 
 .cm-live-tasks-host {
   position: relative;
-  margin: 6px 0 12px;
+  margin: 0;
+  padding: 8px 0 12px;
+  display: flow-root;
+}
+
+.cm-live-tasks-host .tasks-widget {
+  margin: 0;
 }
 
 .cm-live-tasks-edit-btn {
   position: absolute;
-  top: 6px;
+  top: 14px;
   right: 36px;
   padding: 2px 7px;
   border-radius: 5px;

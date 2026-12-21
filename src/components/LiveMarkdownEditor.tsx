@@ -6,6 +6,7 @@ import {
   RangeSetBuilder,
   StateEffect,
   StateField,
+  type ChangeSpec,
   type Range,
 } from '@codemirror/state';
 import {
@@ -18,7 +19,19 @@ import {
   keymap,
   placeholder,
 } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  indentLess,
+  indentMore,
+} from '@codemirror/commands';
+import {
+  codeFolding,
+  foldGutter,
+  foldKeymap,
+  foldService,
+} from '@codemirror/language';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import type { VaultAdapter, VaultEntry, VaultTask } from '../types';
 import { buildNoteHref, buildTargetHref } from '../lib/markdown';
@@ -52,8 +65,11 @@ interface LiveMarkdownEditorProps extends LiveCallbacks {
 }
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i;
+const LIST_LINE_RE = /^([ \t]*)(?:([-*+])|(\d+)\.)(\s+)(.*)$/;
+const TASK_LINE_RE = /^([ \t]*(?:>[ \t]*)*)(?:[-*+]|\d+\.)\s+\[(.)\](\s+)(.*)$/;
 
 const refreshWidgetsEffect = StateEffect.define<number>();
+const editTasksBlockEffect = StateEffect.define<number | null>();
 
 function selectionTouches(state: EditorState, from: number, to: number): boolean {
   for (const r of state.selection.ranges) {
@@ -69,6 +85,225 @@ function selectionOnLine(state: EditorState, lineFrom: number, lineTo: number): 
   return false;
 }
 
+function measureIndentWidth(lineText: string): number {
+  let width = 0;
+  for (let i = 0; i < lineText.length; i++) {
+    const ch = lineText[i];
+    if (ch === '\t') width += 4;
+    else if (ch === ' ') width += 1;
+    else break;
+  }
+  return width;
+}
+
+// --- Obsidian-Style Folding for Bullet Blocks AND Headings ---
+
+const markdownFoldService = foldService.of((state, lineStart, lineEnd) => {
+  const doc = state.doc;
+  const startLine = doc.lineAt(lineStart);
+  const text = startLine.text;
+
+  // 1. Heading fold (# .. ######)
+  const headingMatch = /^(#{1,6})\s+/.exec(text);
+  if (headingMatch) {
+    const level = headingMatch[1].length;
+    let lastNonEmpty = startLine.number;
+    for (let ln = startLine.number + 1; ln <= doc.lines; ln++) {
+      const curText = doc.line(ln).text;
+      const nextH = /^(#{1,6})\s+/.exec(curText);
+      if (nextH && nextH[1].length <= level) break;
+      if (curText.trim().length > 0) lastNonEmpty = ln;
+    }
+    if (lastNonEmpty > startLine.number) {
+      return { from: lineEnd, to: doc.line(lastNonEmpty).to };
+    }
+    return null;
+  }
+
+  // 2. Bullet / numbered / checkbox list item fold (all deeper-indented children)
+  if (/^[ \t]*(?:[-*+]|\d+\.)\s+/.test(text)) {
+    const baseIndent = measureIndentWidth(text);
+    let lastChildLine = startLine.number;
+    for (let ln = startLine.number + 1; ln <= doc.lines; ln++) {
+      const curText = doc.line(ln).text;
+      if (curText.trim().length === 0) continue;
+      const curIndent = measureIndentWidth(curText);
+      if (curIndent > baseIndent) {
+        lastChildLine = ln;
+      } else {
+        break;
+      }
+    }
+    if (lastChildLine > startLine.number) {
+      return { from: lineEnd, to: doc.line(lastChildLine).to };
+    }
+  }
+
+  return null;
+});
+
+// --- Obsidian Keyboard Shortcuts ---
+
+/** Cmd/Ctrl+L: Cycle plain line -> `- [ ] ` -> `- [x]  ✅ YYYY-MM-DD` -> `- [ ] ` (Obsidian behavior). */
+function toggleCheckboxCommand(view: EditorView): boolean {
+  const { state } = view;
+  const today = formatLocalDate(new Date());
+  const seenLines = new Set<number>();
+  const changes: ChangeSpec[] = [];
+
+  for (const range of state.selection.ranges) {
+    const fromLine = state.doc.lineAt(range.from).number;
+    const toLine = state.doc.lineAt(range.to).number;
+    for (let ln = fromLine; ln <= toLine; ln++) {
+      if (seenLines.has(ln)) continue;
+      seenLines.add(ln);
+      const line = state.doc.line(ln);
+      const text = line.text;
+
+      const taskMatch = TASK_LINE_RE.exec(text);
+      if (taskMatch) {
+        const isDone = taskMatch[2] === 'x' || taskMatch[2] === 'X';
+        const rest = taskMatch[4];
+        const prefix = text.slice(0, taskMatch[1].length);
+        const bulletAndBracket = text.slice(
+          taskMatch[1].length,
+          taskMatch[1].length + text.slice(taskMatch[1].length).indexOf('[') + 1,
+        );
+        if (isDone) {
+          const cleaned = rest.replace(/\s*✅\s*\d{4}-\d{2}-\d{2}/g, '');
+          changes.push({
+            from: line.from,
+            to: line.to,
+            insert: `${prefix}${bulletAndBracket} ]${taskMatch[3]}${cleaned}`,
+          });
+        } else {
+          const cleaned = rest.replace(/\s*✅\s*\d{4}-\d{2}-\d{2}/g, '');
+          changes.push({
+            from: line.from,
+            to: line.to,
+            insert: `${prefix}${bulletAndBracket}x]${taskMatch[3]}${cleaned} ✅ ${today}`,
+          });
+        }
+        continue;
+      }
+
+      const listMatch = LIST_LINE_RE.exec(text);
+      if (listMatch) {
+        const marker = listMatch[2] ? listMatch[2] : `${listMatch[3]}.`;
+        changes.push({
+          from: line.from,
+          to: line.to,
+          insert: `${listMatch[1]}${marker} [ ] ${listMatch[5]}`,
+        });
+        continue;
+      }
+
+      const leadingWs = text.match(/^[ \t]*/)?.[0] ?? '';
+      const rest = text.slice(leadingWs.length);
+      changes.push({
+        from: line.from,
+        to: line.to,
+        insert: `${leadingWs}- [ ] ${rest}`,
+      });
+    }
+  }
+
+  if (changes.length === 0) return false;
+  view.dispatch({ changes });
+  return true;
+}
+
+/** Wrap or unwrap selection with inline Markdown delimiters (e.g. `**` or `*`). */
+function toggleInlineWrap(view: EditorView, marker: string): boolean {
+  const { state } = view;
+  const len = marker.length;
+  const tr = state.changeByRange((range) => {
+    const selected = state.doc.sliceString(range.from, range.to);
+    const before = state.doc.sliceString(Math.max(0, range.from - len), range.from);
+    const after = state.doc.sliceString(range.to, Math.min(state.doc.length, range.to + len));
+
+    if (before === marker && after === marker) {
+      return {
+        changes: [
+          { from: range.from - len, to: range.from, insert: '' },
+          { from: range.to, to: range.to + len, insert: '' },
+        ],
+        range: EditorSelection.range(range.from - len, range.to - len),
+      };
+    }
+
+    if (selected.startsWith(marker) && selected.endsWith(marker) && selected.length >= len * 2) {
+      const unwrapped = selected.slice(len, selected.length - len);
+      return {
+        changes: { from: range.from, to: range.to, insert: unwrapped },
+        range: EditorSelection.range(range.from, range.from + unwrapped.length),
+      };
+    }
+
+    return {
+      changes: { from: range.from, to: range.to, insert: `${marker}${selected}${marker}` },
+      range: EditorSelection.range(range.from + len, range.to + len),
+    };
+  });
+  view.dispatch(tr);
+  return true;
+}
+
+/** Smart Enter continuation for `- `, `- [ ] `, and `1. ` lists (Obsidian behavior). */
+function continueListOnEnter(view: EditorView): boolean {
+  const { state } = view;
+  const sel = state.selection.main;
+  if (!sel.empty) return false;
+  const line = state.doc.lineAt(sel.head);
+  // Only handle Enter when cursor is at or after the marker
+  const text = line.text;
+
+  // Task line: `- [ ] ...` or `- [x] ...`
+  const taskM = /^([ \t]*(?:>[ \t]*)*)([-*+]|\d+\.)\s+\[.\]\s+(.*)$/.exec(text);
+  if (taskM) {
+    const prefixLen = text.length - taskM[3].length;
+    if (sel.head < line.from + prefixLen) return false;
+    // Pressing Enter on an empty task item clears the checkbox prefix
+    if (taskM[3].trim() === '' && sel.head === line.to) {
+      view.dispatch({
+        changes: { from: line.from, to: line.to, insert: '' },
+        selection: EditorSelection.cursor(line.from),
+      });
+      return true;
+    }
+    const nextBullet = /^\d+\.$/.test(taskM[2]) ? `${Number(taskM[2]) + 1}.` : taskM[2];
+    const insert = `\n${taskM[1]}${nextBullet} [ ] `;
+    view.dispatch({
+      changes: { from: sel.head, to: sel.head, insert },
+      selection: EditorSelection.cursor(sel.head + insert.length),
+    });
+    return true;
+  }
+
+  // Regular bullet or numbered list line
+  const listM = /^([ \t]*(?:>[ \t]*)*)(?:([-*+])|(\d+)\.)\s+(.*)$/.exec(text);
+  if (listM) {
+    const prefixLen = text.length - listM[4].length;
+    if (sel.head < line.from + prefixLen) return false;
+    if (listM[4].trim() === '' && sel.head === line.to) {
+      view.dispatch({
+        changes: { from: line.from, to: line.to, insert: '' },
+        selection: EditorSelection.cursor(line.from),
+      });
+      return true;
+    }
+    const nextBullet = listM[3] ? `${Number(listM[3]) + 1}.` : listM[2];
+    const insert = `\n${listM[1]}${nextBullet} `;
+    view.dispatch({
+      changes: { from: sel.head, to: sel.head, insert },
+      selection: EditorSelection.cursor(sel.head + insert.length),
+    });
+    return true;
+  }
+
+  return false;
+}
+
 // --- CodeMirror Widgets ---
 
 class CheckboxWidget extends WidgetType {
@@ -76,7 +311,6 @@ class CheckboxWidget extends WidgetType {
     readonly checked: boolean,
     readonly symbol: string,
     readonly bracketFrom: number,
-    readonly lineTo: number,
     readonly cbRef: React.MutableRefObject<LiveCallbacks>,
   ) {
     super();
@@ -167,9 +401,7 @@ class LinkWidget extends WidgetType {
       a.rel = 'noopener noreferrer';
     }
     a.addEventListener('mousedown', (e) => {
-      // Let browser handle Cmd/Ctrl/Middle-click natively for new tab!
       if (isModifiedClick(e)) return;
-      // Plain click navigates (unless Alt-clicking to edit raw syntax)
       e.stopPropagation();
     });
     a.addEventListener('click', (e) => {
@@ -211,7 +443,7 @@ class ImagePreviewWidget extends WidgetType {
     );
   }
 
-  toDOM(): HTMLElement {
+  toDOM(view: EditorView): HTMLElement {
     const wrap = document.createElement('div');
     wrap.className = 'cm-live-image-wrap';
     const img = document.createElement('img');
@@ -219,6 +451,7 @@ class ImagePreviewWidget extends WidgetType {
     img.alt = this.alt;
     img.loading = 'lazy';
     if (this.maxWidth) img.style.maxWidth = `${this.maxWidth}px`;
+    img.addEventListener('load', () => view.requestMeasure());
     wrap.appendChild(img);
 
     if (!this.isLocal) {
@@ -244,6 +477,7 @@ class ImagePreviewWidget extends WidgetType {
 
 class TasksBlockWidget extends WidgetType {
   private root: Root | null = null;
+  private resizeObserver: ResizeObserver | null = null;
 
   constructor(
     readonly query: string,
@@ -270,11 +504,12 @@ class TasksBlockWidget extends WidgetType {
     editOverlayBtn.type = 'button';
     editOverlayBtn.className = 'cm-live-tasks-edit-btn';
     editOverlayBtn.textContent = 'Edit block';
-    editOverlayBtn.title = 'Place cursor inside ```tasks block to edit query';
+    editOverlayBtn.title = 'Edit raw ```tasks query block';
     editOverlayBtn.addEventListener('mousedown', (e) => {
       e.preventDefault();
       e.stopPropagation();
       view.dispatch({
+        effects: editTasksBlockEffect.of(this.blockFrom),
         selection: EditorSelection.cursor(this.blockFrom + 1),
         scrollIntoView: true,
       });
@@ -284,6 +519,14 @@ class TasksBlockWidget extends WidgetType {
     const mount = document.createElement('div');
     host.appendChild(mount);
     host.appendChild(editOverlayBtn);
+
+    // Crucial: keep CodeMirror's height map pixel-accurate as React renders & task widgets resize!
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => {
+        view.requestMeasure();
+      });
+      this.resizeObserver.observe(host);
+    }
 
     const cb = this.cbRef.current;
     this.root = createRoot(mount);
@@ -306,6 +549,8 @@ class TasksBlockWidget extends WidgetType {
   }
 
   destroy(): void {
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
     const r = this.root;
     this.root = null;
     if (r) {
@@ -321,13 +566,22 @@ class TasksBlockWidget extends WidgetType {
 // --- Block Decorations StateField (Tasks Blocks + Inline Image Previews) ---
 
 function createBlockField(cbRef: React.MutableRefObject<LiveCallbacks>) {
-  let latestVersion = 0;
+  interface BlockFieldState {
+    decorations: DecorationSet;
+    version: number;
+    editingBlockFrom: number | null;
+  }
 
-  const computeDecorations = (state: EditorState, version: number): DecorationSet => {
+  const computeDecorations = (
+    state: EditorState,
+    version: number,
+    editingBlockFrom: number | null,
+  ): { decorations: DecorationSet; editingBlockFrom: number | null } => {
     const decos: Range<Decoration>[] = [];
     const doc = state.doc;
     const totalLines = doc.lines;
     let i = 1;
+    let nextEditingBlockFrom = editingBlockFrom;
 
     while (i <= totalLines) {
       const line = doc.line(i);
@@ -338,7 +592,10 @@ function createBlockField(cbRef: React.MutableRefObject<LiveCallbacks>) {
         let endLineNum = -1;
         for (let j = i + 1; j <= totalLines; j++) {
           const cur = doc.line(j);
-          const stripped = prefix && cur.text.startsWith(prefix) ? cur.text.slice(prefix.length) : cur.text.trim();
+          const stripped =
+            prefix && cur.text.startsWith(prefix)
+              ? cur.text.slice(prefix.length)
+              : cur.text.trim();
           if (/^(?:```|~~~)[ \t]*$/.test(stripped)) {
             endLineNum = j;
             break;
@@ -348,7 +605,22 @@ function createBlockField(cbRef: React.MutableRefObject<LiveCallbacks>) {
         if (endLineNum > 0) {
           const blockFrom = line.from;
           const blockTo = doc.line(endLineNum).to;
-          if (!selectionTouches(state, blockFrom, blockTo)) {
+          const isExplicitlyEditing =
+            nextEditingBlockFrom !== null &&
+            nextEditingBlockFrom >= blockFrom &&
+            nextEditingBlockFrom <= blockTo;
+
+          if (isExplicitlyEditing && !selectionTouches(state, blockFrom, blockTo)) {
+            // Cursor moved out of the tasks block — re-render the live widget!
+            nextEditingBlockFrom = null;
+          }
+
+          const shouldUnwrap =
+            nextEditingBlockFrom !== null &&
+            nextEditingBlockFrom >= blockFrom &&
+            nextEditingBlockFrom <= blockTo;
+
+          if (!shouldUnwrap) {
             decos.push(
               Decoration.replace({
                 widget: new TasksBlockWidget(
@@ -369,7 +641,10 @@ function createBlockField(cbRef: React.MutableRefObject<LiveCallbacks>) {
       // Skip inside non-tasks fenced code blocks
       if (/^[ \t]*(?:>[ \t]*)?(?:```|~~~)/.test(line.text)) {
         i++;
-        while (i <= totalLines && !/^[ \t]*(?:>[ \t]*)?(?:```|~~~)[ \t]*$/.test(doc.line(i).text)) {
+        while (
+          i <= totalLines &&
+          !/^[ \t]*(?:>[ \t]*)?(?:```|~~~)[ \t]*$/.test(doc.line(i).text)
+        ) {
           i++;
         }
         i++;
@@ -423,27 +698,51 @@ function createBlockField(cbRef: React.MutableRefObject<LiveCallbacks>) {
     }
 
     decos.sort((a, b) => a.from - b.from || a.to - b.to);
-    return Decoration.set(decos, true);
+    return {
+      decorations: Decoration.set(decos, true),
+      editingBlockFrom: nextEditingBlockFrom,
+    };
   };
 
-  return StateField.define<DecorationSet>({
+  return StateField.define<BlockFieldState>({
     create(state) {
-      return computeDecorations(state, latestVersion);
+      const { decorations } = computeDecorations(state, 0, null);
+      return { decorations, version: 0, editingBlockFrom: null };
     },
     update(prev, tr) {
+      let version = prev.version;
+      let editingBlockFrom = prev.editingBlockFrom;
       let force = false;
+
+      if (tr.docChanged && editingBlockFrom !== null) {
+        editingBlockFrom = tr.changes.mapPos(editingBlockFrom);
+      }
       for (const eff of tr.effects) {
         if (eff.is(refreshWidgetsEffect)) {
-          latestVersion = eff.value;
+          version = eff.value;
+          force = true;
+        } else if (eff.is(editTasksBlockEffect)) {
+          editingBlockFrom = eff.value;
           force = true;
         }
       }
-      if (force || tr.docChanged || tr.selection) {
-        return computeDecorations(tr.state, latestVersion);
+
+      // Only re-compute on selection change if we are currently editing a tasks block (to detect cursor exit)
+      const needsRecompute =
+        force || tr.docChanged || (tr.selection !== null && editingBlockFrom !== null);
+
+      if (!needsRecompute) {
+        return prev;
       }
-      return prev;
+
+      const next = computeDecorations(tr.state, version, editingBlockFrom);
+      return {
+        decorations: next.decorations,
+        version,
+        editingBlockFrom: next.editingBlockFrom,
+      };
     },
-    provide: (f) => EditorView.decorations.from(f),
+    provide: (f) => EditorView.decorations.from(f, (v) => v.decorations),
   });
 }
 
@@ -456,7 +755,6 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
     const { state } = view;
     const { doc } = state;
 
-    // Pre-scan fence state so we know which visible lines are inside fenced code blocks
     const fencedLines = new Set<number>();
     let inFence = false;
     for (let ln = 1; ln <= doc.lines; ln++) {
@@ -539,13 +837,13 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
           if (!selectionTouches(state, bracketFrom, bracketTo)) {
             items.push(
               Decoration.replace({
-                widget: new CheckboxWidget(isDone, symbol, bracketFrom, line.to, cbRef),
+                widget: new CheckboxWidget(isDone, symbol, bracketFrom, cbRef),
               }).range(bracketFrom, bracketTo),
             );
           }
         }
 
-        // Track protected spans (inline code) so we don't format inside `...`
+        // Track protected spans (inline code)
         const codeRanges: [number, number][] = [];
         const inlineCodeRe = /`([^`\n]+)`/g;
         let m: RegExpExecArray | null;
@@ -581,7 +879,11 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
           }
           if (!selectionTouches(state, s, e)) {
             const label = alias || target.replace(/#/, ' › ');
-            const href = buildTargetHref(target, cbRef.current.entries, cbRef.current.currentFolder);
+            const href = buildTargetHref(
+              target,
+              cbRef.current.entries,
+              cbRef.current.currentFolder,
+            );
             items.push(
               Decoration.replace({
                 widget: new LinkWidget(
@@ -598,7 +900,7 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
           }
         }
 
-        // Standard Markdown links [label](url) (excluding images ![...](...))
+        // Standard Markdown links [label](url)
         const mdLinkRe = /(?<!!)\[([^\]\n]+)\]\(([^)\n]+)\)/g;
         while ((m = mdLinkRe.exec(text)) !== null) {
           const s = line.from + m.index;
@@ -636,7 +938,7 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
           }
         }
 
-        // Italic *text* (avoid matching **bold**)
+        // Italic *text*
         const emRe = /(?<!\*)\*([^*\n]+)\*(?!\*)/g;
         while ((m = emRe.exec(text)) !== null) {
           const s = line.from + m.index;
@@ -675,11 +977,11 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
           }
         }
 
-        // Inline #tags (outside URLs/code)
+        // Inline #tags
         const tagRe = /(^|[\s(])(#[\p{L}\p{N}_/-]+)/gu;
         while ((m = tagRe.exec(text)) !== null) {
           const tagStr = m[2];
-          if (/^#[0-9/]+$/.test(tagStr)) continue;
+          if (/^#[0-9/_-]+$/.test(tagStr)) continue;
           const s = line.from + m.index + m[1].length;
           const e = s + tagStr.length;
           if (inCode(s, e)) continue;
@@ -690,13 +992,12 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
       }
     }
 
-    // Sort ranges strictly by (from, startSide, to) for RangeSetBuilder
     items.sort((a, b) => a.from - b.from || a.to - b.to);
 
-    // Filter out overlapping replace decorations (keep first) so CM6 never throws on nested replacements
     const replaceRanges: [number, number][] = [];
     for (const r of items) {
-      const isReplace = (r.value.spec as { widget?: unknown; inclusive?: boolean }).widget !== undefined ||
+      const isReplace =
+        (r.value.spec as { widget?: unknown }).widget !== undefined ||
         (r.from < r.to && !(r.value.spec as { class?: string }).class);
       if (isReplace && r.from < r.to) {
         if (replaceRanges.some(([rf, rt]) => r.from < rt && r.to > rf)) continue;
@@ -729,15 +1030,25 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
   );
 }
 
+function makeFoldChevron(open: boolean): HTMLElement {
+  const span = document.createElement('span');
+  span.className = `cm-fold-chevron ${open ? 'open' : 'closed'}`;
+  span.title = open ? 'Collapse section' : 'Expand section';
+  span.textContent = open ? '▾' : '▸';
+  return span;
+}
+
 export function LiveMarkdownEditor(props: LiveMarkdownEditorProps) {
-  const { notePath, body, fontClass, fontSize, lineWidth, allTasks, tasksIndexing, entries } = props;
+  const { notePath, body, fontClass, fontSize, lineWidth, allTasks, tasksIndexing, entries } =
+    props;
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const versionRef = useRef(0);
+  const lastTasksSigRef = useRef('');
   const cbRef = useRef<LiveCallbacks>(props);
   cbRef.current = props;
 
-  // Mount a fresh CodeMirror 6 instance whenever switching notes
+  // Mount fresh CodeMirror 6 instance only when switching notes
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
@@ -749,6 +1060,13 @@ export function LiveMarkdownEditor(props: LiveMarkdownEditorProps) {
       doc: body,
       extensions: [
         history(),
+        markdownFoldService,
+        codeFolding({
+          placeholderText: '···',
+        }),
+        foldGutter({
+          markerDOM: (open) => makeFoldChevron(open),
+        }),
         keymap.of([
           {
             key: 'Mod-s',
@@ -757,7 +1075,31 @@ export function LiveMarkdownEditor(props: LiveMarkdownEditorProps) {
               return true;
             },
           },
-          indentWithTab,
+          {
+            key: 'Mod-l',
+            run: toggleCheckboxCommand,
+          },
+          {
+            key: 'Mod-b',
+            run: (v) => toggleInlineWrap(v, '**'),
+          },
+          {
+            key: 'Mod-i',
+            run: (v) => toggleInlineWrap(v, '*'),
+          },
+          {
+            key: 'Enter',
+            run: continueListOnEnter,
+          },
+          {
+            key: 'Tab',
+            run: indentMore,
+          },
+          {
+            key: 'Shift-Tab',
+            run: indentLess,
+          },
+          ...foldKeymap,
           ...defaultKeymap,
           ...historyKeymap,
         ]),
@@ -781,11 +1123,10 @@ export function LiveMarkdownEditor(props: LiveMarkdownEditorProps) {
       view.destroy();
       viewRef.current = null;
     };
-    // Re-initialize only when switching to a different notePath
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notePath]);
 
-  // Sync external body changes (e.g. toggling a task inside TasksBlockView or reloading)
+  // Sync external body changes (e.g., toggling a task from TasksBlockView) without resetting cursor
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
@@ -797,10 +1138,16 @@ export function LiveMarkdownEditor(props: LiveMarkdownEditorProps) {
     }
   }, [body]);
 
-  // Refresh Tasks widgets & wikilink hrefs whenever vault tasks or entries update
+  // Refresh Tasks widgets ONLY when tasks/indexing actually change (not on every unrelated keystroke!)
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
+    const sig = `${tasksIndexing}:${allTasks.length}:${allTasks
+      .slice(0, 80)
+      .map((t) => `${t.id}:${t.statusSymbol}:${t.description.length}`)
+      .join('|')}`;
+    if (sig === lastTasksSigRef.current) return;
+    lastTasksSigRef.current = sig;
     versionRef.current += 1;
     view.dispatch({
       effects: refreshWidgetsEffect.of(versionRef.current),
@@ -819,5 +1166,4 @@ export function LiveMarkdownEditor(props: LiveMarkdownEditorProps) {
   );
 }
 
-// Re-export helper so callers know wikilink hrefs stay consistent
 export { buildNoteHref };
