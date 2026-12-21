@@ -679,3 +679,51 @@ export function toggleTaskAtLine(
   }
   return lines.join(newline);
 }
+
+/** Updates a task's description (and optionally its checkbox symbol) at an exact line number while preserving indentation/blockquote prefix. */
+export function editTaskAtLine(
+  source: string,
+  lineNumber: number,
+  nextDescription: string,
+  nextSymbol?: string,
+): string {
+  const newline = source.includes('\r\n') ? '\r\n' : '\n';
+  const lines = source.split(/\r?\n/);
+  if (lineNumber < 0 || lineNumber >= lines.length) return source;
+  const line = lines[lineNumber];
+  const m = /^([ \t]*(?:>[ \t]*)*(?:[-*+]|\d+\.)\s+\[)(.)(\]\s+)(.*)$/.exec(line);
+  if (!m) return source;
+  const cleanDesc = nextDescription.replace(/\r?\n/g, ' ').trim();
+  if (!cleanDesc) return source;
+  const sym = nextSymbol ?? m[2];
+  lines[lineNumber] = `${m[1]}${sym}${m[3]}${cleanDesc}`;
+  return lines.join(newline);
+}
+
+/** Cancels a task line (`[-]`) and appends `❌ YYYY-MM-DD` (matching Obsidian Tasks `setCancelledDate`). */
+export function cancelTaskAtLine(
+  source: string,
+  lineNumber: number,
+  todayStr = formatLocalDate(new Date()),
+): string {
+  const newline = source.includes('\r\n') ? '\r\n' : '\n';
+  const lines = source.split(/\r?\n/);
+  if (lineNumber < 0 || lineNumber >= lines.length) return source;
+  const line = lines[lineNumber];
+  const m = /^([ \t]*(?:>[ \t]*)*(?:[-*+]|\d+\.)\s+\[)(.)(\]\s+)(.*)$/.exec(line);
+  if (!m) return source;
+  const withoutOld = m[4].replace(/\s*❌\s*\d{4}-\d{2}-\d{2}/g, '');
+  lines[lineNumber] = `${m[1]}-${m[3]}${withoutOld} ❌ ${todayStr}`;
+  return lines.join(newline);
+}
+
+/** Adds, updates, or clears the `⏳ YYYY-MM-DD` scheduled date inside a task description string. */
+export function setScheduledDateInDescription(
+  description: string,
+  dateStr: string | null,
+): string {
+  const stripped = description.replace(/\s*⏳\s*\d{4}-\d{2}-\d{2}/g, '').trim();
+  if (!dateStr) return stripped;
+  return `${stripped} ⏳ ${dateStr}`;
+}
+

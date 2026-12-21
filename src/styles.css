@@ -2631,6 +2631,80 @@ kbd {
   background: var(--bg-hover);
 }
 
+/* --- Inline Task Editing inside Embedded Tasks Widgets --- */
+
+.task-row-edit-btn {
+  opacity: 0;
+  flex-shrink: 0;
+  transition: opacity 0.12s;
+}
+
+.tasks-widget-item:hover .task-row-edit-btn,
+.tasks-widget-item:focus-within .task-row-edit-btn {
+  opacity: 0.85;
+}
+
+.tasks-widget-item.editing {
+  display: block;
+  padding: 6px 0;
+}
+
+.task-inline-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border);
+}
+
+.task-inline-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-inline-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.task-inline-quick-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 11.5px;
+}
+
+.task-quick-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+  margin-right: 2px;
+}
+
+.task-date-picker-chip input[type='date'] {
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.task-cancel-btn {
+  color: var(--danger);
+}
+
+.task-cancel-btn:hover {
+  background: var(--danger-soft);
+}
+
 .asset-viewer img {
   max-width: 100%;
   max-height: 80vh;

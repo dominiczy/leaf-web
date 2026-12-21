@@ -37,6 +37,8 @@ interface LiveCallbacks {
   onNavigatePath: (path: string, heading?: string | null) => void;
   onOpenDailyDate: (dateStr: string) => void;
   onToggleVaultTask: (task: VaultTask) => Promise<void>;
+  onEditVaultTask?: (task: VaultTask, nextDescription: string) => Promise<void>;
+  onCancelVaultTask?: (task: VaultTask) => Promise<void>;
   onScanTasks?: () => void;
 }
 
@@ -292,6 +294,8 @@ class TasksBlockWidget extends WidgetType {
         entries={cb.entries}
         onScanTasks={cb.onScanTasks}
         onToggleTask={cb.onToggleVaultTask}
+        onEditTask={cb.onEditVaultTask}
+        onCancelTask={cb.onCancelVaultTask}
         onNavigatePath={cb.onNavigatePath}
         onNavigateWikilink={cb.onNavigateWikilink}
       />,

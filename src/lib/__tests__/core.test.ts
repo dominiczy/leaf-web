@@ -9,7 +9,14 @@ import {
   evaluateBaseView,
   parseBaseFile,
 } from '../bases';
-import { executeTasksQuery, extractTasksFromMarkdown, toggleTaskAtLine } from '../tasks';
+import {
+  cancelTaskAtLine,
+  editTaskAtLine,
+  executeTasksQuery,
+  extractTasksFromMarkdown,
+  setScheduledDateInDescription,
+  toggleTaskAtLine,
+} from '../tasks';
 import { renderObsidianMarkdown } from '../markdown';
 import type { NoteMetadata, VaultEntry } from '../../types';
 
@@ -322,13 +329,22 @@ sort by function task.parent ? 1 : 0`,
     expect(res.groups.map((g) => g.name)).toEqual(['Subtask', 'Top']);
   });
 
-  it('toggles a task line and appends/removes done date cleanly', () => {
+  it('toggles, edits inline, schedules, and cancels a task line cleanly', () => {
     const tasks = extractTasksFromMarkdown('Areas/Journal/2026-12-20.md', sampleDaily);
     const toggled = toggleTaskAtLine(sampleDaily, tasks[0].lineNumber, '2026-12-20');
     expect(toggled).toContain('- [x] Parent item with [[Alex]] 📅 2026-12-20 ✅ 2026-12-20');
     const untoggled = toggleTaskAtLine(toggled, tasks[0].lineNumber, '2026-12-20');
     expect(untoggled).toContain('- [ ] Parent item with [[Alex]] 📅 2026-12-20');
     expect(untoggled).not.toContain('✅ 2026-12-20');
+
+    // Inline edit + schedule date helper
+    const scheduledDesc = setScheduledDateInDescription(tasks[2].description, '2026-12-21');
+    const edited = editTaskAtLine(sampleDaily, tasks[2].lineNumber, scheduledDesc);
+    expect(edited).toContain('> - [ ] Quoted callout task #quick ⏳ 2026-12-21');
+
+    // Cancel task preserves prefix and adds ❌ date
+    const cancelled = cancelTaskAtLine(sampleDaily, tasks[2].lineNumber, '2026-12-21');
+    expect(cancelled).toContain('> - [-] Quoted callout task #quick ❌ 2026-12-21');
   });
 
   it('renders ```tasks slots and real hrefs for wikilinks and obsidian://daily', () => {

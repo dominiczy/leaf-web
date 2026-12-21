@@ -1,11 +1,24 @@
 import { useMemo, useState } from 'react';
-import { AlertCircle, CheckSquare, Code2, ExternalLink } from 'lucide-react';
+import {
+  AlertCircle,
+  Ban,
+  CalendarClock,
+  Check,
+  CheckSquare,
+  Code2,
+  ExternalLink,
+  Pencil,
+  X,
+} from 'lucide-react';
 import type { VaultEntry, VaultTask } from '../types';
 import {
   executeTasksQuery,
+  formatLocalDate,
+  setScheduledDateInDescription,
   type TaskDisplayOptions,
   type TaskGroupNode,
 } from '../lib/tasks';
+import { useTodayDate } from '../lib/useTodayDate';
 import { buildNoteHref, buildTargetHref } from '../lib/markdown';
 import { isModifiedClick } from '../lib/vaultUtils';
 
@@ -16,8 +29,16 @@ interface TasksBlockViewProps {
   entries: VaultEntry[];
   onScanTasks?: () => void;
   onToggleTask: (task: VaultTask) => Promise<void>;
+  onEditTask?: (task: VaultTask, nextDescription: string) => Promise<void>;
+  onCancelTask?: (task: VaultTask) => Promise<void>;
   onNavigatePath: (path: string, heading?: string | null) => void;
   onNavigateWikilink: (target: string) => void;
+}
+
+function addLocalDays(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return formatLocalDate(d);
 }
 
 function renderTaskDescription(
@@ -32,7 +53,6 @@ function renderTaskDescription(
   if (display.hideDoneDate) text = text.replace(/\s*✅\s*\d{4}-\d{2}-\d{2}/g, '');
   if (display.hideTags) text = text.replace(/(^|\s)#[\p{L}\p{N}_/-]+/gu, '');
 
-  // Tokenize wikilinks [[Target|Alias]], markdown links [label](url), and inline #tags
   const parts: React.ReactNode[] = [];
   const tokenRe =
     /\[\[([^\]\n|]+?)(?:\|([^\]\n]+))?\]\]|\[([^\]]+)\]\((https?:\/\/[^)]+)\)|(^|\s)(#[\p{L}\p{N}_/-]+)/gu;
@@ -97,20 +117,75 @@ export function TasksBlockView({
   entries,
   onScanTasks,
   onToggleTask,
+  onEditTask,
+  onCancelTask,
   onNavigatePath,
   onNavigateWikilink,
 }: TasksBlockViewProps) {
   const [showQuery, setShowQuery] = useState(false);
-  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
 
-  const result = useMemo(() => executeTasksQuery(query, allTasks), [query, allTasks]);
+  // Live local date ensures `due before tomorrow` / `scheduled before tomorrow` stay accurate across midnight!
+  const todayStr = useTodayDate();
+  const result = useMemo(
+    () => executeTasksQuery(query, allTasks, new Date()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [query, allTasks, todayStr],
+  );
 
   const handleToggle = async (task: VaultTask) => {
-    setTogglingId(task.id);
+    setBusyId(task.id);
     try {
       await onToggleTask(task);
     } finally {
-      setTogglingId(null);
+      setBusyId(null);
+    }
+  };
+
+  const startEditing = (task: VaultTask) => {
+    if (!onEditTask) return;
+    setEditingId(task.id);
+    setEditDraft(task.description);
+    setEditError(null);
+  };
+
+  const saveEdit = async (task: VaultTask, overrideDesc?: string) => {
+    if (!onEditTask) return;
+    const nextDesc = (overrideDesc ?? editDraft).trim();
+    if (!nextDesc) {
+      setEditError('Task text cannot be empty.');
+      return;
+    }
+    if (nextDesc === task.description) {
+      setEditingId(null);
+      return;
+    }
+    setBusyId(task.id);
+    setEditError(null);
+    try {
+      await onEditTask(task, nextDesc);
+      setEditingId(null);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Failed to save task.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCancelStatus = async (task: VaultTask) => {
+    if (!onCancelTask) return;
+    setBusyId(task.id);
+    setEditError(null);
+    try {
+      await onCancelTask(task);
+      setEditingId(null);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Failed to cancel task.');
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -119,6 +194,121 @@ export function TasksBlockView({
     const href = buildNoteHref(task.path, task.heading || null);
     const isChecked = task.statusType === 'DONE';
     const isCancelled = task.statusType === 'CANCELLED';
+    const isEditing = editingId === task.id;
+    const isBusy = busyId === task.id;
+
+    if (isEditing) {
+      return (
+        <li key={task.id} className="tasks-widget-item editing">
+          <div className="task-inline-editor">
+            <div className="task-inline-input-row">
+              <input
+                type="text"
+                autoFocus
+                className="text-input compact task-inline-input"
+                value={editDraft}
+                disabled={isBusy}
+                onChange={(e) => setEditDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void saveEdit(task);
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setEditingId(null);
+                    setEditError(null);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-primary btn-xs"
+                disabled={isBusy}
+                onClick={() => void saveEdit(task)}
+                title="Save (Enter)"
+              >
+                <Check size={12} /> Save
+              </button>
+              <button
+                type="button"
+                className="icon-btn-xs"
+                disabled={isBusy}
+                onClick={() => {
+                  setEditingId(null);
+                  setEditError(null);
+                }}
+                title="Cancel edit (Esc)"
+              >
+                <X size={13} />
+              </button>
+            </div>
+
+            <div className="task-inline-quick-bar">
+              <span className="task-quick-label">
+                <CalendarClock size={12} /> Schedule:
+              </span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                disabled={isBusy}
+                onClick={() =>
+                  void saveEdit(task, setScheduledDateInDescription(editDraft, addLocalDays(0)))
+                }
+              >
+                ⏳ Today
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                disabled={isBusy}
+                onClick={() =>
+                  void saveEdit(task, setScheduledDateInDescription(editDraft, addLocalDays(1)))
+                }
+              >
+                ⏳ Tomorrow
+              </button>
+              <label className="task-date-picker-chip" title="Pick a scheduled date">
+                <input
+                  type="date"
+                  value={task.scheduled ?? ''}
+                  disabled={isBusy}
+                  onChange={(e) => {
+                    if (!e.target.value) return;
+                    void saveEdit(task, setScheduledDateInDescription(editDraft, e.target.value));
+                  }}
+                />
+              </label>
+              {editDraft.includes('⏳') && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  disabled={isBusy}
+                  onClick={() =>
+                    void saveEdit(task, setScheduledDateInDescription(editDraft, null))
+                  }
+                >
+                  Clear ⏳
+                </button>
+              )}
+              <span className="spacer" />
+              {onCancelTask && !isCancelled && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs task-cancel-btn"
+                  disabled={isBusy}
+                  title="Mark task cancelled ([-])"
+                  onClick={() => void handleCancelStatus(task)}
+                >
+                  <Ban size={11} /> Drop
+                </button>
+              )}
+            </div>
+
+            {editError && <div className="alert-error compact">{editError}</div>}
+          </div>
+        </li>
+      );
+    }
 
     return (
       <li
@@ -129,11 +319,15 @@ export function TasksBlockView({
           type="checkbox"
           className="task-checkbox"
           checked={isChecked}
-          disabled={togglingId === task.id}
+          disabled={isBusy}
           onChange={() => void handleToggle(task)}
           aria-label={`Toggle task from ${fileName}`}
         />
-        <span className="tasks-widget-desc">
+        <span
+          className="tasks-widget-desc"
+          onDoubleClick={() => startEditing(task)}
+          title={onEditTask ? 'Double-click to edit inline' : undefined}
+        >
           {renderTaskDescription(task.description, result.display, entries, onNavigateWikilink)}
           {!result.display.hideBacklinks && (
             <a
@@ -154,6 +348,18 @@ export function TasksBlockView({
             </a>
           )}
         </span>
+        {onEditTask && !result.display.hideEditButton && (
+          <button
+            type="button"
+            className="icon-btn-xs task-row-edit-btn"
+            disabled={isBusy}
+            title="Edit task inline (or double-click)"
+            aria-label="Edit task"
+            onClick={() => startEditing(task)}
+          >
+            <Pencil size={12} />
+          </button>
+        )}
       </li>
     );
   };
@@ -181,7 +387,7 @@ export function TasksBlockView({
               ? ` · ${result.tasks.length}`
               : ''}
           </span>
-          {indexing && <span className="tasks-indexing-hint">(indexing vault…)</span>}
+          {indexing && <span className="tasks-indexing-hint">(syncing vault tasks…)</span>}
         </span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
           {onScanTasks && !indexing && (
@@ -189,7 +395,7 @@ export function TasksBlockView({
               type="button"
               className="btn btn-secondary btn-xs"
               onClick={onScanTasks}
-              title="Scan vault folders for tasks"
+              title="Rescan vault folders for tasks"
             >
               Scan tasks
             </button>
@@ -214,7 +420,7 @@ export function TasksBlockView({
         </div>
       ) : result.tasks.length === 0 ? (
         <div className="tasks-empty">
-          {indexing ? 'Indexing vault tasks…' : 'No matching tasks.'}
+          {indexing ? 'Scanning vault tasks…' : 'No matching tasks.'}
         </div>
       ) : (
         <div className="tasks-widget-body">

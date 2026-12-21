@@ -35,7 +35,12 @@ import {
 } from './lib/frontmatter';
 import { extractBaseFolders, parseBaseFile } from './lib/bases';
 import { buildNoteHref } from './lib/markdown';
-import { formatLocalDate, toggleTaskAtLine } from './lib/tasks';
+import {
+  cancelTaskAtLine,
+  editTaskAtLine,
+  formatLocalDate,
+  toggleTaskAtLine,
+} from './lib/tasks';
 import { BrowserFSAdapter } from './lib/storage/browserAdapter';
 import { DemoAdapter } from './lib/storage/demoAdapter';
 import { loadDirectoryHandle, saveDirectoryHandle } from './lib/storage/idb';
@@ -1033,12 +1038,12 @@ export function App() {
     [adapter],
   );
 
-  // Live toggle of any task inside an Obsidian ```tasks query block
-  const handleToggleVaultTask = useCallback(
-    async (task: VaultTask) => {
+  // Helper to mutate a single task's source file on disk and refresh the vault index immediately
+  const mutateVaultTask = useCallback(
+    async (task: VaultTask, transform: (source: string) => string) => {
       if (!adapter) return;
       const latest = await adapter.readFile(task.path);
-      const updated = toggleTaskAtLine(latest.content, task.lineNumber);
+      const updated = transform(latest.content);
       if (updated === latest.content) return;
       const writeRes = await adapter.writeFile(task.path, updated, latest.mtime);
 
@@ -1070,6 +1075,30 @@ export function App() {
       adapter.updateCachedNote?.(meta);
     },
     [adapter, activePath, notesByPath],
+  );
+
+  // Live toggle / inline edit / cancel of any task inside an Obsidian ```tasks query block
+  const handleToggleVaultTask = useCallback(
+    async (task: VaultTask) => {
+      await mutateVaultTask(task, (src) => toggleTaskAtLine(src, task.lineNumber));
+    },
+    [mutateVaultTask],
+  );
+
+  const handleEditVaultTask = useCallback(
+    async (task: VaultTask, nextDescription: string) => {
+      await mutateVaultTask(task, (src) =>
+        editTaskAtLine(src, task.lineNumber, nextDescription),
+      );
+    },
+    [mutateVaultTask],
+  );
+
+  const handleCancelVaultTask = useCallback(
+    async (task: VaultTask) => {
+      await mutateVaultTask(task, (src) => cancelTaskAtLine(src, task.lineNumber));
+    },
+    [mutateVaultTask],
   );
 
   const handleNavigateWikilink = useCallback(
@@ -1593,6 +1622,8 @@ export function App() {
               onNavigatePath={(p, h) => void openPath(p, { heading: h })}
               onOpenDailyDate={(d) => void openDailyDate(d)}
               onToggleVaultTask={handleToggleVaultTask}
+              onEditVaultTask={handleEditVaultTask}
+              onCancelVaultTask={handleCancelVaultTask}
               onScanTasks={
                 adapter.mode === 'browser'
                   ? () => {

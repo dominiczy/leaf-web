@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar, ChevronLeft, ChevronRight, Sun } from 'lucide-react';
 import type { DailyNotesConfig, VaultEntry } from '../types';
 import { formatLocalDate } from '../lib/tasks';
+import { useTodayDate } from '../lib/useTodayDate';
 import { buildNoteHref } from '../lib/markdown';
 import { isModifiedClick } from '../lib/vaultUtils';
 
@@ -16,9 +17,13 @@ interface DailyCalendarProps {
 
 const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
 
+function parseLocalDate(dateStr: string): Date {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1);
+}
+
 function inferDailyFolder(entries: VaultEntry[], config: DailyNotesConfig): string {
   if (config.folder) return config.folder.replace(/^\/+|\/+$/g, '');
-  // Auto-detect folder containing YYYY-MM-DD.md files
   const counts = new Map<string, number>();
   for (const e of entries) {
     if (!e.isDir && e.ext === 'md' && /^\d{4}-\d{2}-\d{2}$/.test(e.basename)) {
@@ -43,10 +48,8 @@ export function buildDailyDatePath(
 ): string {
   const folder = inferDailyFolder(entries, config);
   const expected = folder ? `${folder}/${dateStr}.md` : `${dateStr}.md`;
-  // Check exact match first
   const exact = entries.find((e) => !e.isDir && e.path.toLowerCase() === expected.toLowerCase());
   if (exact) return exact.path;
-  // Fallback: any matching YYYY-MM-DD.md in the daily folder
   const byName = entries.find(
     (e) =>
       !e.isDir &&
@@ -66,18 +69,27 @@ export function DailyCalendar({
   onOpenPath,
 }: DailyCalendarProps) {
   const [open, setOpen] = useState(false);
-  const today = useMemo(() => new Date(), []);
-  const todayStr = formatLocalDate(today);
+  // Live date string that updates automatically at midnight / on tab focus without page reload!
+  const todayStr = useTodayDate();
+  const today = useMemo(() => parseLocalDate(todayStr), [todayStr]);
+
   const [viewYear, setViewYear] = useState(today.getFullYear());
   const [viewMonth, setViewMonth] = useState(today.getMonth());
   const wrapRef = useRef<HTMLDivElement>(null);
+
+  // Keep calendar view month synced if day rolls over while closed
+  useEffect(() => {
+    if (!open) {
+      setViewYear(today.getFullYear());
+      setViewMonth(today.getMonth());
+    }
+  }, [today, open]);
 
   const dailyFolder = useMemo(
     () => inferDailyFolder(entries, dailyConfig),
     [entries, dailyConfig],
   );
 
-  // Map YYYY-MM-DD -> vault path for all existing daily notes
   const existingDates = useMemo(() => {
     const map = new Map<string, string>();
     for (const e of entries) {
@@ -107,7 +119,6 @@ export function DailyCalendar({
     };
   }, [open]);
 
-  // Past 7 days (including Today, plus Tomorrow if a note already exists for it)
   const recentDays = useMemo(() => {
     const list: { dateStr: string; label: string; shortDay: string; path: string; exists: boolean }[] =
       [];
@@ -117,7 +128,11 @@ export function DailyCalendar({
       list.push({
         dateStr: tomorrowStr,
         label: 'Tomorrow',
-        shortDay: tomorrow.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }),
+        shortDay: tomorrow.toLocaleDateString(undefined, {
+          weekday: 'short',
+          month: 'short',
+          day: 'numeric',
+        }),
         path: existingDates.get(tomorrowStr)!,
         exists: true,
       });
@@ -144,10 +159,9 @@ export function DailyCalendar({
     return list;
   }, [today, existingDates, entries, dailyConfig]);
 
-  // Calendar grid for viewYear / viewMonth (Monday-first)
   const calendarCells = useMemo(() => {
     const firstOfMonth = new Date(viewYear, viewMonth, 1);
-    const startWeekday = (firstOfMonth.getDay() + 6) % 7; // Mon=0 .. Sun=6
+    const startWeekday = (firstOfMonth.getDay() + 6) % 7;
     const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
     const cells: ({ dateStr: string; day: number; exists: boolean; path: string } | null)[] = [];
     for (let i = 0; i < startWeekday; i++) cells.push(null);
@@ -170,7 +184,6 @@ export function DailyCalendar({
   });
 
   const todayPath = existingDates.get(todayStr) ?? buildDailyDatePath(todayStr, entries, dailyConfig);
-  const todayHref = existingDates.has(todayStr) ? buildNoteHref(todayPath) : `?daily=${todayStr}`;
 
   const shiftMonth = (delta: number) => {
     const next = new Date(viewYear, viewMonth + delta, 1);
@@ -180,14 +193,15 @@ export function DailyCalendar({
 
   return (
     <div className="daily-controls" ref={wrapRef}>
+      {/* Always use ?daily=today and pass 'today' so it ALWAYS resolves live new Date() even across midnight! */}
       <a
-        href={todayHref}
+        href="?daily=today"
         className={`btn btn-ghost btn-sm daily-today-btn ${activePath === todayPath ? 'active' : ''}`}
         title={`Open today's note (${todayStr}) — Cmd/Ctrl+click for new tab`}
         onClick={(e) => {
           if (isModifiedClick(e)) return;
           e.preventDefault();
-          onOpenDailyDate(todayStr);
+          onOpenDailyDate('today');
         }}
       >
         <Sun size={14} />
@@ -202,8 +216,11 @@ export function DailyCalendar({
         onClick={() => {
           const next = !open;
           setOpen(next);
-          if (next && onOpenCalendar) {
-            onOpenCalendar(dailyFolder || 'Areas/Journal');
+          if (next) {
+            const liveNow = new Date();
+            setViewYear(liveNow.getFullYear());
+            setViewMonth(liveNow.getMonth());
+            if (onOpenCalendar) onOpenCalendar(dailyFolder || 'Areas/Journal');
           }
         }}
       >
