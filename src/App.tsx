@@ -1524,7 +1524,7 @@ export function App() {
                 <div className="settings-section">
                   <div className="settings-label">Font</div>
                   <div className="segmented-control">
-                    {(['serif', 'sans', 'mono'] as const).map((f) => (
+                    {(['sans', 'serif', 'mono'] as const).map((f) => (
                       <button
                         key={f}
                         type="button"

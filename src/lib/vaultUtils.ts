@@ -164,22 +164,34 @@ export function detectClippingsLayout(entries: VaultEntry[]): {
 
 // --- Local Preferences, Reading Progress & Recents ---
 
-const SETTINGS_KEY = 'leaf-web:settings:v1';
+const SETTINGS_KEY = 'leaf-web:settings:v2';
+const LEGACY_SETTINGS_KEY = 'leaf-web:settings:v1';
 const PROGRESS_PREFIX = 'leaf-web:progress:v1:';
 const RECENT_PREFIX = 'leaf-web:recent:v1:';
 
 export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   theme: 'paper',
-  font: 'serif',
-  fontSize: 18,
+  font: 'sans',
+  fontSize: 16,
   lineWidth: 700,
 };
 
 export function loadReaderSettings(): ReaderSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return DEFAULT_READER_SETTINGS;
-    return { ...DEFAULT_READER_SETTINGS, ...JSON.parse(raw) };
+    if (raw) {
+      return { ...DEFAULT_READER_SETTINGS, ...JSON.parse(raw) };
+    }
+    const legacyRaw = localStorage.getItem(LEGACY_SETTINGS_KEY);
+    if (legacyRaw) {
+      const legacy = JSON.parse(legacyRaw) as Partial<ReaderSettings>;
+      return {
+        ...DEFAULT_READER_SETTINGS,
+        theme: legacy.theme ?? DEFAULT_READER_SETTINGS.theme,
+        lineWidth: legacy.lineWidth ?? DEFAULT_READER_SETTINGS.lineWidth,
+      };
+    }
+    return DEFAULT_READER_SETTINGS;
   } catch {
     return DEFAULT_READER_SETTINGS;
   }
