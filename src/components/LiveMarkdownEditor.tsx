@@ -1089,12 +1089,13 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
           }
         }
 
-        // Task checkboxes (- [ ], - [x], - [-], - [/]) + optional hover fold chevron
-        const taskMatch = /^([ \t]*(?:>[ \t]*)*(?:[-*+]|\d+\.)\s+)(\[(.)\])(\s+)/.exec(text);
+        // Task checkboxes (- [ ], - [x], - [-], - [/]) rendered Obsidian-style (hiding the `- ` bullet) + hover fold chevron
+        const taskMatch = /^([ \t]*(?:>[ \t]*)*)((?:[-*+]|\d+\.)\s+)(\[(.)\])(\s+)/.exec(text);
         if (taskMatch) {
-          const bracketFrom = line.from + taskMatch[1].length;
-          const bracketTo = bracketFrom + taskMatch[2].length;
-          const symbol = taskMatch[3];
+          const markerFrom = line.from + taskMatch[1].length;
+          const bracketFrom = markerFrom + taskMatch[2].length;
+          const bracketTo = bracketFrom + taskMatch[3].length;
+          const symbol = taskMatch[4];
           const isDone = symbol === 'x' || symbol === 'X';
           const isCancelled = symbol === '-';
           if (isDone || isCancelled) {
@@ -1113,11 +1114,11 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
               }).range(anchorPos),
             );
           }
-          if (!selectionTouches(state, bracketFrom, bracketTo)) {
+          if (!selectionTouches(state, markerFrom, bracketTo)) {
             items.push(
               Decoration.replace({
                 widget: new CheckboxWidget(isDone, symbol, bracketFrom, cbRef),
-              }).range(bracketFrom, bracketTo),
+              }).range(markerFrom, bracketTo),
             );
           }
         } else {
