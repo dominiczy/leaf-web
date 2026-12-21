@@ -209,6 +209,53 @@ export function App() {
     return list;
   }, [allNotes]);
 
+  // Rank vault tags by usage frequency for one-click TagPicker suggestions across notes, clippings, and tasks
+  const tagSuggestions = useMemo(() => {
+    const noteCounts = new Map<string, number>();
+    const clipCounts = new Map<string, number>();
+    const taskCounts = new Map<string, number>();
+
+    const bump = (map: Map<string, number>, raw: string) => {
+      const clean = raw.replace(/^#/, '').trim();
+      if (!clean) return;
+      map.set(clean, (map.get(clean) ?? 0) + 1);
+    };
+
+    for (const n of allNotes) {
+      for (const t of n.tags) bump(noteCounts, t);
+    }
+    for (const n of clippingsNotes) {
+      for (const t of n.tags) {
+        if (t.toLowerCase() !== 'clippings') bump(clipCounts, t);
+      }
+    }
+    for (const task of allTasks) {
+      for (const t of task.tags) bump(taskCounts, t);
+    }
+
+    const toSorted = (map: Map<string, number>, seeds: string[]) => {
+      const ranked = Array.from(map.entries())
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .map(([tag]) => tag);
+      const out: string[] = [];
+      const seen = new Set<string>();
+      for (const s of [...seeds, ...ranked]) {
+        const low = s.toLowerCase();
+        if (!seen.has(low)) {
+          seen.add(low);
+          out.push(s);
+        }
+      }
+      return out.slice(0, 40);
+    };
+
+    return {
+      noteTags: toSorted(noteCounts, ['unread', 'comments', 'markings']),
+      clippingTags: toSorted(clipCounts, ['unread', 'newsletter', 'comments']),
+      taskTags: toSorted(taskCounts, ['quick', 'agenda', 'backlog', 'loop']),
+    };
+  }, [allNotes, clippingsNotes, allTasks]);
+
   const baseFiles = useMemo(
     () =>
       entries
@@ -977,6 +1024,22 @@ export function App() {
     [adapter, activePath, notesByPath],
   );
 
+  const handleAddTag = useCallback(
+    async (notePath: string, tagToAdd: string) => {
+      const clean = tagToAdd.replace(/^#/, '').trim();
+      if (!clean) return;
+      await patchNoteProperties(notePath, (source) => {
+        const parsed = parseMarkdownNote(source);
+        const currentTags = normalizeTagList(parsed.properties.tags);
+        if (currentTags.some((t) => t.toLowerCase() === clean.toLowerCase())) {
+          return { changes: {} };
+        }
+        return { changes: { tags: [...currentTags, clean] } };
+      });
+    },
+    [patchNoteProperties],
+  );
+
   const handleRemoveTag = useCallback(
     async (notePath: string, tagToRemove: string) => {
       await patchNoteProperties(notePath, (source) => {
@@ -1406,11 +1469,13 @@ export function App() {
                 clippingsNotes={clippingsNotes}
                 clippingsBaseSource={clippingsBaseSource}
                 ratedBaseSource={ratedBaseSource}
+                suggestedTags={tagSuggestions.clippingTags}
                 activePath={activePath}
                 progressMap={progressMap}
                 indexing={clippingsIndexing}
                 savingPaths={savingPaths}
                 onSelectNote={(p) => void openPath(p)}
+                onAddTag={(note, tag) => void handleAddTag(note.path, tag)}
                 onRemoveTag={(note, tag) => void handleRemoveTag(note.path, tag)}
                 onOpenProperties={(note) => void handleOpenPropertiesForPath(note.path, note.name)}
               />
@@ -1544,10 +1609,12 @@ export function App() {
               clippingsNotes={clippingsNotes}
               clippingsBaseSource={clippingsBaseSource}
               ratedBaseSource={ratedBaseSource}
+              suggestedTags={tagSuggestions.clippingTags}
               progressMap={progressMap}
               indexing={adapter.mode === 'browser' ? clippingsIndexing : vaultIndexing}
               savingPaths={savingPaths}
               onSelectNote={(p) => void openPath(p)}
+              onAddTag={(note, tag) => void handleAddTag(note.path, tag)}
               onRemoveTag={(note, tag) => void handleRemoveTag(note.path, tag)}
               onToggleUnread={(note) => void handleToggleUnread(note)}
               onRateNote={(note, r) => void handleRateNote(note.path, r)}
@@ -1600,6 +1667,8 @@ export function App() {
               entries={entries}
               allTasks={allTasks}
               tasksIndexing={vaultIndexing.active}
+              suggestedNoteTags={tagSuggestions.noteTags}
+              suggestedTaskTags={tagSuggestions.taskTags}
               settings={settings}
               initialScrollTop={progressMap[activePath]?.scrollTop}
               targetHeading={activeHeading}
@@ -1617,6 +1686,7 @@ export function App() {
               }}
               onToggleUnread={(note) => void handleToggleUnread(note)}
               onQuickRate={(r) => void handleQuickRate(r)}
+              onAddTag={(tag) => void handleAddTag(activePath, tag)}
               onRemoveTag={(tag) => void handleRemoveTag(activePath, tag)}
               onNavigateWikilink={(t) => void handleNavigateWikilink(t)}
               onNavigatePath={(p, h) => void openPath(p, { heading: h })}
@@ -1665,6 +1735,7 @@ export function App() {
           noteName={propertiesTarget.name}
           source={propertiesTarget.source}
           propertyTypes={propertyTypes}
+          suggestedTags={tagSuggestions.noteTags}
           onSave={async (changes, deletions) => {
             await patchNoteProperties(propertiesTarget.path, () => ({ changes, deletions }));
           }}

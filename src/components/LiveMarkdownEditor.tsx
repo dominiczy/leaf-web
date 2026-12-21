@@ -32,6 +32,7 @@ interface LiveCallbacks {
   entries: VaultEntry[];
   allTasks: VaultTask[];
   tasksIndexing: boolean;
+  suggestedTaskTags?: string[];
   onChange: (nextBody: string, immediate?: boolean) => void;
   onNavigateWikilink: (target: string) => void;
   onNavigatePath: (path: string, heading?: string | null) => void;
@@ -292,6 +293,7 @@ class TasksBlockWidget extends WidgetType {
         allTasks={cb.allTasks}
         indexing={cb.tasksIndexing}
         entries={cb.entries}
+        suggestedTaskTags={cb.suggestedTaskTags}
         onScanTasks={cb.onScanTasks}
         onToggleTask={cb.onToggleVaultTask}
         onEditTask={cb.onEditVaultTask}

@@ -26,6 +26,7 @@ interface PropertiesModalProps {
   noteName: string;
   source: string;
   propertyTypes: PropertyTypesMap;
+  suggestedTags?: string[];
   onSave: (
     changes: Record<string, unknown>,
     deletions: string[],
@@ -52,6 +53,7 @@ export function PropertiesModal({
   noteName,
   source,
   propertyTypes,
+  suggestedTags = [],
   onSave,
   onClose,
 }: PropertiesModalProps) {
@@ -327,6 +329,29 @@ export function PropertiesModal({
                   Add
                 </button>
               </div>
+              {suggestedTags.length > 0 && (
+                <div className="tag-picker-chips" style={{ marginTop: 4 }}>
+                  {suggestedTags.slice(0, 14).map((sTag) => {
+                    const isActive = tags.some((t) => t.toLowerCase() === sTag.toLowerCase());
+                    return (
+                      <button
+                        key={sTag}
+                        type="button"
+                        disabled={saving}
+                        className={`tag-picker-option ${isActive ? 'active' : ''}`}
+                        onClick={() =>
+                          isActive
+                            ? handleRemoveTag(sTag)
+                            : setTags((prev) => [...prev, sTag])
+                        }
+                      >
+                        {isActive && <Check size={11} />}
+                        <span>#{sTag}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
 

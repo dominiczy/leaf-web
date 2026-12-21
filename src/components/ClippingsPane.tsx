@@ -10,16 +10,19 @@ import { getNumericValue, getRatingKey } from '../lib/frontmatter';
 import { buildNoteHref } from '../lib/markdown';
 import { extractDomain, isModifiedClick, stripWikilinkBrackets } from '../lib/vaultUtils';
 import { ProgressRing } from './ProgressRing';
+import { TagPickerButton } from './TagPickerButton';
 
 interface ClippingsPaneProps {
   clippingsNotes: NoteMetadata[];
   clippingsBaseSource: string | null;
   ratedBaseSource: string | null;
+  suggestedTags: string[];
   activePath: string | null;
   progressMap: Record<string, ReadingProgress>;
   indexing: { active: boolean; done: number; total: number };
   savingPaths: Set<string>;
   onSelectNote: (path: string) => void;
+  onAddTag: (note: NoteMetadata, tag: string) => void;
   onRemoveTag: (note: NoteMetadata, tag: string) => void;
   onOpenProperties: (note: NoteMetadata) => void;
 }
@@ -28,11 +31,13 @@ export function ClippingsPane({
   clippingsNotes,
   clippingsBaseSource,
   ratedBaseSource,
+  suggestedTags,
   activePath,
   progressMap,
   indexing,
   savingPaths,
   onSelectNote,
+  onAddTag,
   onRemoveTag,
   onOpenProperties,
 }: ClippingsPaneProps) {
@@ -213,38 +218,44 @@ export function ClippingsPane({
                   {note.title || note.basename}
                 </a>
 
-                {visibleTags.length > 0 && (
-                  <div className="clipping-tags">
-                    {visibleTags.map((tag) => {
-                      const isPropTag = note.propertyTags.some(
-                        (pt) => pt.toLowerCase() === tag.toLowerCase(),
-                      );
-                      return (
-                        <span
-                          key={tag}
-                          className={`tag-chip compact ${isPropTag ? 'editable' : 'readonly'} ${tag.toLowerCase() === 'unread' ? 'tag-unread' : ''}`}
-                          title={isPropTag ? `Click × to remove #${tag}` : 'Inline tag in note text'}
-                        >
-                          #{tag}
-                          {isPropTag && (
-                            <button
-                              type="button"
-                              className="tag-chip-remove"
-                              disabled={isSaving}
-                              aria-label={`Remove #${tag}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onRemoveTag(note, tag);
-                              }}
-                            >
-                              ×
-                            </button>
-                          )}
-                        </span>
-                      );
-                    })}
-                  </div>
-                )}
+                <div className="clipping-tags">
+                  {visibleTags.map((tag) => {
+                    const isPropTag = note.propertyTags.some(
+                      (pt) => pt.toLowerCase() === tag.toLowerCase(),
+                    );
+                    return (
+                      <span
+                        key={tag}
+                        className={`tag-chip compact ${isPropTag ? 'editable' : 'readonly'} ${tag.toLowerCase() === 'unread' ? 'tag-unread' : ''}`}
+                        title={isPropTag ? `Click × to remove #${tag}` : 'Inline tag in note text'}
+                      >
+                        #{tag}
+                        {isPropTag && (
+                          <button
+                            type="button"
+                            className="tag-chip-remove"
+                            disabled={isSaving}
+                            aria-label={`Remove #${tag}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onRemoveTag(note, tag);
+                            }}
+                          >
+                            ×
+                          </button>
+                        )}
+                      </span>
+                    );
+                  })}
+                  <TagPickerButton
+                    compact
+                    activeTags={note.propertyTags}
+                    suggestedTags={suggestedTags}
+                    disabled={isSaving}
+                    onAddTag={(tg) => onAddTag(note, tg)}
+                    onRemoveTag={(tg) => onRemoveTag(note, tg)}
+                  />
+                </div>
 
                 <div className="clipping-meta-line">
                   {rating !== null && (

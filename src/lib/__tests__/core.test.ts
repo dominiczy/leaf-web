@@ -10,10 +10,13 @@ import {
   parseBaseFile,
 } from '../bases';
 import {
+  addTagToTaskDescription,
   cancelTaskAtLine,
   editTaskAtLine,
   executeTasksQuery,
+  extractTagsFromTaskDescription,
   extractTasksFromMarkdown,
+  removeTagFromTaskDescription,
   setScheduledDateInDescription,
   toggleTaskAtLine,
 } from '../tasks';
@@ -345,6 +348,12 @@ sort by function task.parent ? 1 : 0`,
     // Cancel task preserves prefix and adds ❌ date
     const cancelled = cancelTaskAtLine(sampleDaily, tasks[2].lineNumber, '2026-12-21');
     expect(cancelled).toContain('> - [-] Quoted callout task #quick ❌ 2026-12-21');
+
+    // Add & remove tags cleanly on task description
+    const withTag = addTagToTaskDescription('Follow up #quick', 'agenda');
+    expect(withTag).toBe('Follow up #quick #agenda');
+    expect(extractTagsFromTaskDescription(withTag)).toEqual(['quick', 'agenda']);
+    expect(removeTagFromTaskDescription(withTag, 'quick')).toBe('Follow up #agenda');
   });
 
   it('renders ```tasks slots and real hrefs for wikilinks and obsidian://daily', () => {

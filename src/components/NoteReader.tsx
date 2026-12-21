@@ -37,6 +37,7 @@ import {
   stripWikilinkBrackets,
 } from '../lib/vaultUtils';
 import { LiveMarkdownEditor } from './LiveMarkdownEditor';
+import { TagPickerButton } from './TagPickerButton';
 import { TasksBlockView } from './TasksBlockView';
 
 type EditorMode = 'live' | 'read' | 'source';
@@ -48,6 +49,8 @@ interface NoteReaderProps {
   entries: VaultEntry[];
   allTasks: VaultTask[];
   tasksIndexing: boolean;
+  suggestedNoteTags: string[];
+  suggestedTaskTags: string[];
   settings: ReaderSettings;
   initialScrollTop?: number;
   targetHeading?: string | null;
@@ -57,6 +60,7 @@ interface NoteReaderProps {
   onOpenProperties: () => void;
   onToggleUnread: (note: NoteMetadata) => void;
   onQuickRate: (rating: number | null) => void;
+  onAddTag: (tag: string) => void;
   onRemoveTag: (tag: string) => void;
   onNavigateWikilink: (target: string) => void;
   onNavigatePath: (path: string, heading?: string | null) => void;
@@ -75,6 +79,8 @@ export function NoteReader({
   entries,
   allTasks,
   tasksIndexing,
+  suggestedNoteTags,
+  suggestedTaskTags,
   settings,
   initialScrollTop,
   targetHeading,
@@ -84,6 +90,7 @@ export function NoteReader({
   onOpenProperties,
   onToggleUnread,
   onQuickRate,
+  onAddTag,
   onRemoveTag,
   onNavigateWikilink,
   onNavigatePath,
@@ -475,33 +482,38 @@ export function NoteReader({
                   )}
                 </div>
 
-                {parsed.tags.length > 0 && (
-                  <div className="article-tags">
-                    {parsed.tags.map((tag) => {
-                      const isPropTag = parsed.propertyTags.some(
-                        (pt) => pt.toLowerCase() === tag.toLowerCase(),
-                      );
-                      return (
-                        <span
-                          key={tag}
-                          className={`tag-chip ${isPropTag ? 'editable' : 'readonly'} ${tag.toLowerCase() === 'unread' ? 'tag-unread' : ''}`}
-                        >
-                          #{tag}
-                          {isPropTag && (
-                            <button
-                              type="button"
-                              className="tag-chip-remove"
-                              onClick={() => onRemoveTag(tag)}
-                              aria-label={`Remove #${tag}`}
-                            >
-                              ×
-                            </button>
-                          )}
-                        </span>
-                      );
-                    })}
-                  </div>
-                )}
+                <div className="article-tags">
+                  {parsed.tags.map((tag) => {
+                    const isPropTag = parsed.propertyTags.some(
+                      (pt) => pt.toLowerCase() === tag.toLowerCase(),
+                    );
+                    return (
+                      <span
+                        key={tag}
+                        className={`tag-chip ${isPropTag ? 'editable' : 'readonly'} ${tag.toLowerCase() === 'unread' ? 'tag-unread' : ''}`}
+                      >
+                        #{tag}
+                        {isPropTag && (
+                          <button
+                            type="button"
+                            className="tag-chip-remove"
+                            onClick={() => onRemoveTag(tag)}
+                            aria-label={`Remove #${tag}`}
+                          >
+                            ×
+                          </button>
+                        )}
+                      </span>
+                    );
+                  })}
+                  <TagPickerButton
+                    activeTags={parsed.propertyTags}
+                    suggestedTags={suggestedNoteTags}
+                    label="Tag"
+                    onAddTag={onAddTag}
+                    onRemoveTag={onRemoveTag}
+                  />
+                </div>
               </header>
 
               {mode === 'live' ? (
@@ -513,6 +525,7 @@ export function NoteReader({
                   entries={entries}
                   allTasks={allTasks}
                   tasksIndexing={tasksIndexing}
+                  suggestedTaskTags={suggestedTaskTags}
                   fontClass={fontClass}
                   fontSize={settings.fontSize}
                   lineWidth={settings.lineWidth}
@@ -546,6 +559,7 @@ export function NoteReader({
                         allTasks={allTasks}
                         indexing={tasksIndexing}
                         entries={entries}
+                        suggestedTaskTags={suggestedTaskTags}
                         onScanTasks={onScanTasks}
                         onToggleTask={onToggleVaultTask}
                         onEditTask={onEditVaultTask}

@@ -727,3 +727,40 @@ export function setScheduledDateInDescription(
   return `${stripped} ⏳ ${dateStr}`;
 }
 
+/** Extracts tag names (without leading `#`) from a task description string. */
+export function extractTagsFromTaskDescription(description: string): string[] {
+  const cleaned = description
+    .replace(/`[^`\n]+`/g, '')
+    .replace(/\]\([^)\n]+\)/g, ']()')
+    .replace(/https?:\/\/[^\s)]+/g, '');
+  const tags: string[] = [];
+  TAG_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = TAG_RE.exec(cleaned)) !== null) {
+    const t = m[2].trim();
+    if (t && !tags.some((e) => e.toLowerCase() === t.toLowerCase())) tags.push(t);
+  }
+  return tags;
+}
+
+/** Adds `#tag` to a task description if not already present. */
+export function addTagToTaskDescription(description: string, rawTag: string): string {
+  const tag = rawTag.replace(/^#/, '').trim();
+  if (!tag) return description;
+  const existing = extractTagsFromTaskDescription(description);
+  if (existing.some((t) => t.toLowerCase() === tag.toLowerCase())) return description;
+  return `${description.trim()} #${tag}`.trim();
+}
+
+/** Removes `#tag` from a task description without leaving stray double spaces. */
+export function removeTagFromTaskDescription(description: string, rawTag: string): string {
+  const tag = rawTag.replace(/^#/, '').trim();
+  if (!tag) return description;
+  const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`(^|[\\s(])#${escaped}(?![\\p{L}\\p{N}_/-])`, 'giu');
+  return description
+    .replace(re, (_m, prefix: string) => (prefix === '(' ? '(' : ''))
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+

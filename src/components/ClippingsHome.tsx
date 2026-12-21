@@ -23,15 +23,18 @@ import {
   stripWikilinkBrackets,
 } from '../lib/vaultUtils';
 import { ProgressRing } from './ProgressRing';
+import { TagPickerButton } from './TagPickerButton';
 
 interface ClippingsHomeProps {
   clippingsNotes: NoteMetadata[];
   clippingsBaseSource: string | null;
   ratedBaseSource: string | null;
+  suggestedTags: string[];
   progressMap: Record<string, ReadingProgress>;
   indexing: { active: boolean; done: number; total: number };
   savingPaths: Set<string>;
   onSelectNote: (path: string) => void;
+  onAddTag: (note: NoteMetadata, tag: string) => void;
   onRemoveTag: (note: NoteMetadata, tag: string) => void;
   onToggleUnread: (note: NoteMetadata) => void;
   onRateNote: (note: NoteMetadata, rating: number | null) => void;
@@ -42,10 +45,12 @@ export function ClippingsHome({
   clippingsNotes,
   clippingsBaseSource,
   ratedBaseSource,
+  suggestedTags,
   progressMap,
   indexing,
   savingPaths,
   onSelectNote,
+  onAddTag,
   onRemoveTag,
   onToggleUnread,
   onRateNote,
@@ -294,48 +299,54 @@ export function ClippingsHome({
                   )}
 
                   <div className="clippings-home-row-meta">
-                    {visibleTags.length > 0 && (
-                      <div className="clipping-tags">
-                        {visibleTags.map((tag) => {
-                          const isPropTag = note.propertyTags.some(
-                            (pt) => pt.toLowerCase() === tag.toLowerCase(),
-                          );
-                          return (
-                            <span
-                              key={tag}
-                              className={`tag-chip compact ${isPropTag ? 'editable' : 'readonly'} ${tag.toLowerCase() === 'unread' ? 'tag-unread' : ''}`}
+                    <div className="clipping-tags">
+                      {visibleTags.map((tag) => {
+                        const isPropTag = note.propertyTags.some(
+                          (pt) => pt.toLowerCase() === tag.toLowerCase(),
+                        );
+                        return (
+                          <span
+                            key={tag}
+                            className={`tag-chip compact ${isPropTag ? 'editable' : 'readonly'} ${tag.toLowerCase() === 'unread' ? 'tag-unread' : ''}`}
+                          >
+                            <button
+                              type="button"
+                              className="tag-chip-label-btn"
+                              title={`Filter by #${tag}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setTagFilter((prev) => (prev === tag ? null : tag));
+                              }}
                             >
+                              #{tag}
+                            </button>
+                            {isPropTag && (
                               <button
                                 type="button"
-                                className="tag-chip-label-btn"
-                                title={`Filter by #${tag}`}
+                                className="tag-chip-remove"
+                                disabled={isSaving}
+                                title={`Remove #${tag}`}
+                                aria-label={`Remove #${tag}`}
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setTagFilter((prev) => (prev === tag ? null : tag));
+                                  onRemoveTag(note, tag);
                                 }}
                               >
-                                #{tag}
+                                ×
                               </button>
-                              {isPropTag && (
-                                <button
-                                  type="button"
-                                  className="tag-chip-remove"
-                                  disabled={isSaving}
-                                  title={`Remove #${tag}`}
-                                  aria-label={`Remove #${tag}`}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onRemoveTag(note, tag);
-                                  }}
-                                >
-                                  ×
-                                </button>
-                              )}
-                            </span>
-                          );
-                        })}
-                      </div>
-                    )}
+                            )}
+                          </span>
+                        );
+                      })}
+                      <TagPickerButton
+                        compact
+                        activeTags={note.propertyTags}
+                        suggestedTags={suggestedTags}
+                        disabled={isSaving}
+                        onAddTag={(tg) => onAddTag(note, tg)}
+                        onRemoveTag={(tg) => onRemoveTag(note, tg)}
+                      />
+                    </div>
 
                     <div className="clippings-home-meta-details">
                       {author && <span className="meta-author">{author}</span>}
