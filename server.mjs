@@ -61,8 +61,8 @@ const FRONTMATTER_START = /^\ufeff?---\r?\n/;
 const FRONTMATTER_END = /^---\r?$/m;
 const INLINE_TAG_RE = /(^|[^\p{L}\p{N}_/&#])#([\p{L}\p{N}_/-]+)/gu;
 const WIKILINK_RE = /(!)?\[\[([^\]\n|]+?)(?:\|([^\]\n]+))?\]\]/g;
-const TASK_LINE_RE = /^([ \t]*)(?:[-*+]|\d+\.)\s+\[(.)\]\s+(.*)$/;
-const HEADING_RE = /^#{1,6}\s+(.+)$/;
+const TASK_LINE_RE = /^([ \t]*(?:>[ \t]*)*)(?:[-*+]|\d+\.)\s+\[(.)\]\s+(.*)$/;
+const HEADING_RE = /^(?:>[ \t]*)*#{1,6}\s+(.+)$/;
 
 function extractTasks(filePath, source) {
   const lines = source.split(/\r?\n/);
@@ -123,7 +123,11 @@ function extractTasks(filePath, source) {
       }
       continue;
     }
-    const indent = measureIndent(m[1]);
+    const rawPrefix = m[1];
+    const inBlockquote = rawPrefix.includes('>');
+    const indent = inBlockquote
+      ? measureIndent(rawPrefix.replace(/^.*>[ \t]?/, ''))
+      : measureIndent(rawPrefix);
     const symbol = m[2];
     const description = m[3];
     const statusType =
@@ -136,6 +140,7 @@ function extractTasks(filePath, source) {
             : symbol === '/'
               ? 'IN_PROGRESS'
               : 'NON_TASK';
+    if (inBlockquote && stack.length > 0 && indent === 0) stack.length = 0;
     while (stack.length > 0 && stack[stack.length - 1].indent >= indent) stack.pop();
     const parentLine = stack.length > 0 ? stack[stack.length - 1].lineNumber : null;
     stack.push({ indent, lineNumber: i });
@@ -161,7 +166,7 @@ function extractTasks(filePath, source) {
       heading: currentHeading,
       statusSymbol: symbol,
       statusType,
-      isDone: statusType === 'DONE' || statusType === 'CANCELLED',
+      isDone: statusType === 'DONE' || statusType === 'CANCELLED' || statusType === 'NON_TASK',
       rawLine,
       description,
       tags,

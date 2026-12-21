@@ -1,7 +1,7 @@
 import type { TaskStatusType, VaultTask } from '../types';
 
-const TASK_LINE_RE = /^([ \t]*)(?:[-*+]|\d+\.)\s+\[(.)\]\s+(.*)$/;
-const HEADING_RE = /^#{1,6}\s+(.+)$/;
+const TASK_LINE_RE = /^([ \t]*(?:>[ \t]*)*)(?:[-*+]|\d+\.)\s+\[(.)\]\s+(.*)$/;
+const HEADING_RE = /^(?:>[ \t]*)*#{1,6}\s+(.+)$/;
 const TAG_RE = /(^|[^\p{L}\p{N}_/&#])#([\p{L}\p{N}_/-]+)/gu;
 
 function statusTypeForSymbol(symbol: string): TaskStatusType {
@@ -13,8 +13,10 @@ function statusTypeForSymbol(symbol: string): TaskStatusType {
 }
 
 function measureIndent(ws: string): number {
+  // Ignore blockquote prefixes `>` when measuring list indentation
+  const cleaned = ws.replace(/>/g, '');
   let width = 0;
-  for (const ch of ws) width += ch === '\t' ? 4 : 1;
+  for (const ch of cleaned) width += ch === '\t' ? 4 : 1;
   return width;
 }
 
@@ -78,11 +80,16 @@ export function extractTasksFromMarkdown(filePath: string, source: string): Vaul
       continue;
     }
 
-    const indent = measureIndent(match[1]);
+    const rawPrefix = match[1];
+    const inBlockquote = rawPrefix.includes('>');
+    const indent = inBlockquote
+      ? measureIndent(rawPrefix.replace(/^.*>[ \t]?/, ''))
+      : measureIndent(rawPrefix);
     const symbol = match[2];
     const description = match[3];
     const statusType = statusTypeForSymbol(symbol);
 
+    if (inBlockquote && stack.length > 0 && indent === 0) stack.length = 0;
     while (stack.length > 0 && stack[stack.length - 1].indent >= indent) {
       stack.pop();
     }
@@ -112,7 +119,8 @@ export function extractTasksFromMarkdown(filePath: string, source: string): Vaul
       heading: currentHeading,
       statusSymbol: symbol,
       statusType,
-      isDone: statusType === 'DONE' || statusType === 'CANCELLED',
+      isDone:
+        statusType === 'DONE' || statusType === 'CANCELLED' || statusType === 'NON_TASK',
       rawLine,
       description,
       tags,
@@ -297,8 +305,9 @@ function buildSingleFilter(line: string, now: Date): TaskPredicate | null {
     }
   }
 
-  if (lower === 'not done') return (t) => t.statusType !== 'DONE';
-  if (lower === 'done') return (t) => t.statusType === 'DONE';
+  // Match Obsidian Tasks plugin exactly: `done` => task.isDone, `not done` => !task.isDone
+  if (lower === 'not done') return (t) => !t.isDone;
+  if (lower === 'done') return (t) => t.isDone;
 
   const statusIs = /^status\.type\s+is\s+(not\s+)?(todo|done|in_progress|cancelled|non_task)$/i.exec(raw);
   if (statusIs) {
@@ -657,7 +666,7 @@ export function toggleTaskAtLine(
   const lines = source.split(/\r?\n/);
   if (lineNumber < 0 || lineNumber >= lines.length) return source;
   const line = lines[lineNumber];
-  const m = /^([ \t]*(?:[-*+]|\d+\.)\s+\[)(.)(\]\s+)(.*)$/.exec(line);
+  const m = /^([ \t]*(?:>[ \t]*)*(?:[-*+]|\d+\.)\s+\[)(.)(\]\s+)(.*)$/.exec(line);
   if (!m) return source;
 
   const isCurrentlyDone = m[2] === 'x' || m[2] === 'X';

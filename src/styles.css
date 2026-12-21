@@ -2379,6 +2379,258 @@ kbd {
   background: var(--amber-soft);
 }
 
+/* --- Editor Mode Toggle Pill Group --- */
+
+.mode-pill-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border);
+}
+
+.mode-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.mode-pill:hover {
+  color: var(--text-primary);
+}
+
+.mode-pill.active {
+  background: var(--bg-surface);
+  color: var(--accent-text);
+  box-shadow: var(--shadow-sm);
+}
+
+/* --- Obsidian-style Live Preview Editor (CodeMirror 6) --- */
+
+.live-editor-host {
+  width: 100%;
+  min-height: 60vh;
+}
+
+.live-editor-host .cm-editor {
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: inherit;
+  line-height: 1.72;
+  outline: none;
+}
+
+.live-editor-host .cm-editor.cm-focused {
+  outline: none;
+}
+
+.live-editor-host .cm-scroller {
+  font-family: inherit;
+  line-height: inherit;
+  overflow: visible;
+}
+
+.live-editor-host .cm-content {
+  padding: 0 0 120px;
+  caret-color: var(--accent);
+}
+
+.live-editor-host .cm-line {
+  padding: 1px 0;
+}
+
+.live-editor-host .cm-cursor {
+  border-left-color: var(--accent);
+  border-left-width: 2px;
+}
+
+.live-editor-host .cm-selectionBackground,
+.live-editor-host .cm-editor.cm-focused .cm-selectionBackground {
+  background: var(--accent-soft);
+}
+
+.live-editor-host .cm-md-h {
+  font-weight: 650;
+  line-height: 1.3;
+  padding-top: 0.7em;
+  padding-bottom: 0.2em;
+}
+
+.live-editor-host .cm-md-h1 {
+  font-size: 1.55em;
+}
+.live-editor-host .cm-md-h2 {
+  font-size: 1.32em;
+}
+.live-editor-host .cm-md-h3 {
+  font-size: 1.15em;
+}
+.live-editor-host .cm-md-h4 {
+  font-size: 1.05em;
+}
+
+.live-editor-host .cm-md-syntax {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.live-editor-host .cm-md-strong {
+  font-weight: 700;
+}
+
+.live-editor-host .cm-md-em {
+  font-style: italic;
+}
+
+.live-editor-host .cm-md-strike {
+  text-decoration: line-through;
+  opacity: 0.7;
+}
+
+.live-editor-host .cm-md-mark {
+  background: var(--amber-soft);
+  padding: 0 2px;
+  border-radius: 3px;
+}
+
+.live-editor-host .cm-md-inline-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85em;
+  background: var(--bg-code);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.live-editor-host .cm-md-blockquote {
+  border-left: 3px solid var(--border);
+  padding-left: 14px;
+  color: var(--text-secondary);
+}
+
+.live-editor-host .cm-md-callout-head {
+  border-left-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.live-editor-host .cm-md-codeblock {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.82em;
+  line-height: 1.55;
+  background: var(--bg-code);
+  padding: 1px 12px;
+}
+
+.live-editor-host .cm-md-hr {
+  position: relative;
+  color: transparent;
+}
+
+.live-editor-host .cm-md-hr::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  border-top: 1px solid var(--border);
+}
+
+.live-editor-host .cm-md-tag {
+  font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif;
+  font-size: 0.78em;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+
+.live-editor-host .cm-md-task-done {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.live-editor-host .cm-md-link-raw {
+  color: var(--accent-text);
+}
+
+.live-editor-host a.wikilink,
+.live-editor-host a.cm-live-extlink {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: rgba(47, 93, 80, 0.35);
+  cursor: pointer;
+}
+
+.live-editor-host a.wikilink {
+  font-weight: 500;
+}
+
+.live-editor-host a.wikilink:hover,
+.live-editor-host a.cm-live-extlink:hover {
+  text-decoration-color: currentColor;
+}
+
+.cm-live-checkbox {
+  vertical-align: middle;
+  margin: 0 4px 2px 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+  transform: scale(1.06);
+}
+
+.cm-live-image-wrap {
+  margin: 8px 0 12px;
+}
+
+.cm-live-image {
+  max-width: 100%;
+  height: auto;
+  border-radius: 7px;
+  display: block;
+}
+
+.cm-live-tasks-host {
+  position: relative;
+  margin: 6px 0 12px;
+}
+
+.cm-live-tasks-edit-btn {
+  position: absolute;
+  top: 6px;
+  right: 36px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif;
+  font-size: 11px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.cm-live-tasks-host:hover .cm-live-tasks-edit-btn {
+  opacity: 1;
+}
+
+.cm-live-tasks-edit-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
 .asset-viewer img {
   max-width: 100%;
   max-height: 80vh;

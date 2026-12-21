@@ -139,6 +139,7 @@ export function App() {
   const clippingsAbortRef = useRef<AbortController | null>(null);
   const loadedDirsRef = useRef<Set<string>>(new Set());
   const clippingsLoadedRef = useRef<boolean>(false);
+  const tasksScannedRef = useRef<boolean>(false);
   const bootedRef = useRef<boolean>(false);
 
   // Apply theme attribute to root
@@ -257,7 +258,7 @@ export function App() {
     [adapter],
   );
 
-  // Gently index a specific list of folders in Browser Mode (never blocks or crawls attachments/Chats)
+  // Gently index a specific list of folders in Browser Mode (deduplicated, newest Journal/Triage first, never crawls attachments/Chats)
   const indexFoldersInBrowser = useCallback(
     async (folders: string[], vaultAdapter?: VaultAdapter) => {
       const activeAdapter = vaultAdapter ?? adapter;
@@ -270,18 +271,26 @@ export function App() {
 
       setVaultIndexing({ active: true, done: 0, total: 0 });
       try {
-        const discovered: VaultEntry[] = [];
+        const discoveredMap = new Map<string, VaultEntry>();
+        const skipFolders = new Set([
+          'attachments',
+          'resources/chats',
+          'resources/clippings',
+        ]);
         for (const folder of folders) {
           if (controller.signal.aborted) return;
           const items = await activeAdapter.listFolderRecursive(folder, {
-            maxDepth: 3,
+            maxDepth: 5,
             signal: controller.signal,
+            skipFolders: folder.toLowerCase().includes('clippings')
+              ? new Set(['attachments', 'resources/chats'])
+              : skipFolders,
           });
-          discovered.push(...items);
+          for (const item of items) discoveredMap.set(item.path, item);
         }
         if (controller.signal.aborted) return;
 
-        // Merge discovered entries into tree state
+        const discovered = Array.from(discoveredMap.values());
         if (discovered.length > 0) {
           setEntries((prev) => {
             const map = new Map(prev.map((e) => [e.path, e]));
@@ -290,7 +299,27 @@ export function App() {
           });
         }
 
-        const mdEntries = discovered.filter((e) => !e.isDir && e.ext === 'md');
+        // Prioritize recent Journal & Triage notes first so Today / Quick items / Committed populate within ~1-2s!
+        const mdEntries = discovered
+          .filter((e) => !e.isDir && e.ext === 'md')
+          .sort((a, b) => {
+            const rank = (p: string) =>
+              p.startsWith('Areas/Journal/')
+                ? 0
+                : p.startsWith('Areas/Triage/')
+                  ? 1
+                  : p.startsWith('Projects/')
+                    ? 2
+                    : p.startsWith('Events/')
+                      ? 3
+                      : 4;
+            const ra = rank(a.path);
+            const rb = rank(b.path);
+            if (ra !== rb) return ra - rb;
+            // Newest YYYY-MM-DD filenames first
+            return b.name.localeCompare(a.name);
+          });
+
         const indexed = await activeAdapter.indexNotes(mdEntries, {
           signal: controller.signal,
           onProgress: (done, total, partial) => {
@@ -415,6 +444,19 @@ export function App() {
             return next;
           });
           activeAdapter.updateCachedNote?.(meta);
+
+          // Auto-scan task-bearing folders in Browser Mode whenever opening a note with ```tasks blocks!
+          if (
+            activeAdapter.mode === 'browser' &&
+            !tasksScannedRef.current &&
+            /(?:```|~~~)tasks[ \t]*\r?\n/.test(res.content)
+          ) {
+            tasksScannedRef.current = true;
+            void indexFoldersInBrowser(
+              ['Areas/Journal', 'Areas/Triage', 'Projects', 'Events', 'Areas'],
+              activeAdapter,
+            );
+          }
         } else if (ext === 'base' && activeAdapter.mode === 'browser') {
           // For scoped Bases in Browser Mode, gently index ONLY the folders referenced in the .base file!
           const def = parseBaseFile(res.content);
@@ -570,6 +612,7 @@ export function App() {
       indexAbortRef.current = controller;
       loadedDirsRef.current = new Set(['']);
       clippingsLoadedRef.current = false;
+      tasksScannedRef.current = false;
 
       setAdapter(nextAdapter);
       setShowVaultPicker(false);
@@ -1553,12 +1596,13 @@ export function App() {
               onScanTasks={
                 adapter.mode === 'browser'
                   ? () => {
+                      tasksScannedRef.current = true;
                       void indexFoldersInBrowser([
                         'Areas/Journal',
                         'Areas/Triage',
                         'Projects',
                         'Events',
-                        'Areas/Tasks',
+                        'Areas',
                       ]);
                     }
                   : undefined

@@ -3,6 +3,7 @@ import {
   BookOpen,
   Check,
   Clock,
+  Code2,
   Edit3,
   ExternalLink,
   List,
@@ -22,6 +23,7 @@ import {
   getRatingKey,
   hasTag,
   parseMarkdownNote,
+  splitFrontmatter,
 } from '../lib/frontmatter';
 import {
   renderObsidianMarkdown,
@@ -34,7 +36,10 @@ import {
   resolveVaultTarget,
   stripWikilinkBrackets,
 } from '../lib/vaultUtils';
+import { LiveMarkdownEditor } from './LiveMarkdownEditor';
 import { TasksBlockView } from './TasksBlockView';
+
+type EditorMode = 'live' | 'read' | 'source';
 
 interface NoteReaderProps {
   adapter: VaultAdapter;
@@ -85,7 +90,7 @@ export function NoteReader({
   onScanTasks,
   onScrollProgress,
 }: NoteReaderProps) {
-  const [editing, setEditing] = useState(false);
+  const [mode, setMode] = useState<EditorMode>('live');
   const [showToc, setShowToc] = useState(false);
   const [showRatePopover, setShowRatePopover] = useState(false);
 
@@ -102,13 +107,22 @@ export function NoteReader({
   const fileName = notePath.split('/').pop() ?? notePath;
   const basename = fileName.replace(/\.md$/i, '');
 
+  const split = useMemo(() => splitFrontmatter(content), [content]);
+  const frontmatterPrefix = useMemo(() => {
+    if (!split.hasFrontmatter) {
+      return content.startsWith('\ufeff') ? '\ufeff' : '';
+    }
+    const bodyStart = content.length - split.body.length;
+    return content.slice(0, bodyStart);
+  }, [content, split]);
+
   const parsed = useMemo(() => parseMarkdownNote(content, basename), [content, basename]);
   const rendered = useMemo(
     () => renderObsidianMarkdown(content, entries, currentFolder),
     [content, entries, currentFolder],
   );
 
-  // Split rendered HTML cleanly around ```tasks slots so TasksBlockView mounts as native React children
+  // Split rendered HTML cleanly around ```tasks slots for Read mode
   const contentSegments = useMemo(() => {
     const segments: ({ kind: 'html'; html: string } | { kind: 'tasks'; index: number })[] = [];
     const slotRe = /<div class="tasks-block-slot" data-tasks-block="(\d+)"><\/div>/g;
@@ -127,14 +141,14 @@ export function NoteReader({
     return segments;
   }, [rendered.html]);
 
-  // Switch back to reading mode when changing notes
+  // Reset per-note UI state when switching notes (always start in directly editable Live mode!)
   useEffect(() => {
-    setEditing(false);
+    setMode('live');
     setShowRatePopover(false);
     restoredForPath.current = null;
   }, [notePath]);
 
-  // Cmd/Ctrl+S shortcut & Cmd/Ctrl+E toggle edit
+  // Cmd/Ctrl+S immediate save & Cmd/Ctrl+E cycle Live <-> Source
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
@@ -142,21 +156,20 @@ export function NoteReader({
         onChangeContent(content, true);
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'e') {
         e.preventDefault();
-        setEditing((prev) => !prev);
+        setMode((prev) => (prev === 'source' ? 'live' : 'source'));
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [content, onChangeContent]);
 
-  // Focus textarea when entering edit mode
   useEffect(() => {
-    if (editing) editorRef.current?.focus();
-  }, [editing]);
+    if (mode === 'source') editorRef.current?.focus();
+  }, [mode]);
 
-  // Resolve vault images (`![[image.png]]`) asynchronously
+  // Resolve vault images (`![[image.png]]`) asynchronously in Read mode
   useEffect(() => {
-    if (editing || !articleRef.current) return;
+    if (mode !== 'read' || !articleRef.current) return;
     const container = articleRef.current;
 
     let cancelled = false;
@@ -181,12 +194,12 @@ export function NoteReader({
     return () => {
       cancelled = true;
     };
-  }, [rendered.html, editing, adapter, entries, currentFolder]);
+  }, [rendered.html, mode, adapter, entries, currentFolder]);
 
   // Scroll to target heading or restore previous reading position
   useEffect(() => {
-    if (editing || !scrollRef.current) return;
-    if (targetHeading && articleRef.current) {
+    if (mode === 'source' || !scrollRef.current) return;
+    if (targetHeading && mode === 'read' && articleRef.current) {
       const slug = slugifyHeading(targetHeading);
       const headingEl = articleRef.current.querySelector(`[id="${CSS.escape(slug)}"]`);
       if (headingEl) {
@@ -199,22 +212,19 @@ export function NoteReader({
       restoredForPath.current = notePath;
       scrollRef.current.scrollTop = initialScrollTop ?? 0;
     }
-  }, [notePath, targetHeading, initialScrollTop, editing, rendered.html]);
+  }, [notePath, targetHeading, initialScrollTop, mode, rendered.html]);
 
-  // Track scroll reading progress
   const handleScroll = () => {
     const el = scrollRef.current;
-    if (!el || editing) return;
+    if (!el || mode === 'source') return;
     const maxScroll = el.scrollHeight - el.clientHeight;
     const percent = maxScroll <= 20 ? 100 : (el.scrollTop / maxScroll) * 100;
     onScrollProgress(percent, el.scrollTop);
   };
 
-  // Delegate clicks on rendered Markdown (wikilinks, daily links, checkboxes)
   const handleArticleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
 
-    // Task checkboxes inside normal Markdown lists (not inside TasksBlockView widgets)
     if (
       target instanceof HTMLInputElement &&
       target.type === 'checkbox' &&
@@ -230,8 +240,6 @@ export function NoteReader({
 
     const anchor = target.closest('a');
     if (!anchor) return;
-
-    // Allow browser Cmd/Ctrl/Middle click to open in a new tab natively!
     if (isModifiedClick(e)) return;
 
     const daily = anchor.getAttribute('data-daily');
@@ -251,12 +259,15 @@ export function NoteReader({
   const ratingKey = getRatingKey(parsed.properties);
   const rating = getNumericValue(parsed.properties[ratingKey]);
   const isUnread = hasTag(parsed.tags, 'unread');
-  const isClipping = hasTag(parsed.tags, 'clippings') || notePath.toLowerCase().includes('/clippings/');
+  const isClipping =
+    hasTag(parsed.tags, 'clippings') || notePath.toLowerCase().includes('/clippings/');
   const author = stripWikilinkBrackets(parsed.properties.author);
   const sourceUrl =
     typeof parsed.properties.source === 'string' ? parsed.properties.source.trim() : '';
   const sourceDomain = extractDomain(sourceUrl);
-  const published = parsed.properties.published ? String(parsed.properties.published).slice(0, 10) : '';
+  const published = parsed.properties.published
+    ? String(parsed.properties.published).slice(0, 10)
+    : '';
 
   const noteMetaStub: NoteMetadata = {
     path: notePath,
@@ -357,7 +368,7 @@ export function NoteReader({
             <span className="hide-xs">Properties</span>
           </button>
 
-          {!editing && rendered.headings.length > 1 && (
+          {mode !== 'source' && rendered.headings.length > 1 && (
             <button
               type="button"
               className={`icon-btn ${showToc ? 'active' : ''}`}
@@ -369,47 +380,54 @@ export function NoteReader({
             </button>
           )}
 
-          {editing ? (
-            <>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => onChangeContent(content, true)}
-                title="Save now (Cmd/Ctrl+S)"
-              >
-                <Save size={14} />
-                <span>Save</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => {
-                  onChangeContent(content, true);
-                  setEditing(false);
-                }}
-              >
-                <BookOpen size={14} />
-                <span>Read</span>
-              </button>
-            </>
-          ) : (
+          {saveStatus === 'dirty' && (
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              onClick={() => setEditing(true)}
-              title="Edit Markdown (Cmd/Ctrl+E)"
+              onClick={() => onChangeContent(content, true)}
+              title="Save now (Cmd/Ctrl+S)"
             >
-              <Edit3 size={14} />
-              <span>Edit</span>
+              <Save size={14} />
             </button>
           )}
+
+          {/* Live (formatted & directly editable) | Read | Source */}
+          <div className="mode-pill-group" role="group" aria-label="Editor mode">
+            <button
+              type="button"
+              className={`mode-pill ${mode === 'live' ? 'active' : ''}`}
+              onClick={() => setMode('live')}
+              title="Live Preview — formatted & directly editable"
+            >
+              <Edit3 size={12} />
+              <span>Live</span>
+            </button>
+            <button
+              type="button"
+              className={`mode-pill ${mode === 'read' ? 'active' : ''}`}
+              onClick={() => setMode('read')}
+              title="Pure Reading view"
+            >
+              <BookOpen size={12} />
+              <span className="hide-xs">Read</span>
+            </button>
+            <button
+              type="button"
+              className={`mode-pill ${mode === 'source' ? 'active' : ''}`}
+              onClick={() => setMode('source')}
+              title="Raw Markdown & YAML Source (Cmd/Ctrl+E)"
+            >
+              <Code2 size={12} />
+              <span className="hide-xs">Source</span>
+            </button>
+          </div>
         </div>
       </div>
 
       {saveError && <div className="alert-error banner">{saveError}</div>}
 
       <div className="reader-body-layout">
-        {editing ? (
+        {mode === 'source' ? (
           <div className="editor-container">
             <textarea
               ref={editorRef}
@@ -418,7 +436,7 @@ export function NoteReader({
               value={content}
               onChange={(e) => onChangeContent(e.target.value, false)}
               spellCheck={false}
-              aria-label="Markdown editor"
+              aria-label="Markdown source editor"
             />
           </div>
         ) : (
@@ -482,39 +500,61 @@ export function NoteReader({
                 )}
               </header>
 
-              {/* Rendered Markdown + inline interactive Obsidian Tasks query widgets */}
-              <div
-                ref={articleRef}
-                className="markdown-prose"
-                onClick={handleArticleClick}
-              >
-                {contentSegments.map((seg, i) =>
-                  seg.kind === 'html' ? (
-                    <div
-                      key={`md-${i}`}
-                      dangerouslySetInnerHTML={{ __html: seg.html }}
-                    />
-                  ) : (
-                    <TasksBlockView
-                      key={`tasks-${seg.index}`}
-                      query={rendered.taskBlocks[seg.index] ?? ''}
-                      allTasks={allTasks}
-                      indexing={tasksIndexing}
-                      entries={entries}
-                      onScanTasks={onScanTasks}
-                      onToggleTask={onToggleVaultTask}
-                      onNavigatePath={onNavigatePath}
-                      onNavigateWikilink={onNavigateWikilink}
-                    />
-                  ),
-                )}
-              </div>
+              {mode === 'live' ? (
+                <LiveMarkdownEditor
+                  adapter={adapter}
+                  notePath={notePath}
+                  body={split.body}
+                  currentFolder={currentFolder}
+                  entries={entries}
+                  allTasks={allTasks}
+                  tasksIndexing={tasksIndexing}
+                  fontClass={fontClass}
+                  fontSize={settings.fontSize}
+                  lineWidth={settings.lineWidth}
+                  onChange={(nextBody, immediate) =>
+                    onChangeContent(frontmatterPrefix + nextBody, immediate)
+                  }
+                  onNavigateWikilink={onNavigateWikilink}
+                  onNavigatePath={onNavigatePath}
+                  onOpenDailyDate={onOpenDailyDate}
+                  onToggleVaultTask={onToggleVaultTask}
+                  onScanTasks={onScanTasks}
+                />
+              ) : (
+                <div
+                  ref={articleRef}
+                  className="markdown-prose"
+                  onClick={handleArticleClick}
+                >
+                  {contentSegments.map((seg, i) =>
+                    seg.kind === 'html' ? (
+                      <div
+                        key={`md-${i}`}
+                        dangerouslySetInnerHTML={{ __html: seg.html }}
+                      />
+                    ) : (
+                      <TasksBlockView
+                        key={`tasks-${seg.index}`}
+                        query={rendered.taskBlocks[seg.index] ?? ''}
+                        allTasks={allTasks}
+                        indexing={tasksIndexing}
+                        entries={entries}
+                        onScanTasks={onScanTasks}
+                        onToggleTask={onToggleVaultTask}
+                        onNavigatePath={onNavigatePath}
+                        onNavigateWikilink={onNavigateWikilink}
+                      />
+                    ),
+                  )}
+                </div>
+              )}
             </article>
           </div>
         )}
 
         {/* Collapsible Outline / TOC drawer */}
-        {!editing && showToc && rendered.headings.length > 0 && (
+        {mode !== 'source' && showToc && rendered.headings.length > 0 && (
           <aside className="toc-drawer">
             <div className="toc-title">Contents</div>
             <nav className="toc-list">
@@ -525,10 +565,21 @@ export function NoteReader({
                   className="toc-item"
                   style={{ paddingLeft: (h.level - 1) * 12 + 8 }}
                   onClick={() => {
-                    const target = articleRef.current?.querySelector(
-                      `[id="${CSS.escape(h.id)}"]`,
-                    );
-                    target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    if (mode === 'read' && articleRef.current) {
+                      const target = articleRef.current.querySelector(
+                        `[id="${CSS.escape(h.id)}"]`,
+                      );
+                      target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    } else if (scrollRef.current) {
+                      // In Live mode, find heading line containing heading text
+                      const lines = scrollRef.current.querySelectorAll('.cm-md-h');
+                      for (const el of Array.from(lines)) {
+                        if (el.textContent?.includes(h.text)) {
+                          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                          break;
+                        }
+                      }
+                    }
                   }}
                 >
                   {h.text}

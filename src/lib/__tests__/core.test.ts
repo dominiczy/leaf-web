@@ -276,8 +276,9 @@ type: daily
 ## Meetings
 - [ ] Parent item with [[Alex]] 📅 2026-12-20
 \t- [ ] Subtask follow-up #quick ⏳ 2026-12-20
+> - [ ] Quoted callout task #quick
 - [x] Done task #quick ✅ 2026-12-19
-- [-] Cancelled task 📅 2026-12-18
+- [-] Cancelled task #quick 📅 2026-12-18
 
 \`\`\`tasks
 not done
@@ -286,19 +287,25 @@ sort by scheduled
 \`\`\`
 `;
 
-  it('extracts tasks with parent linkage, dates, status, and tags', () => {
+  it('extracts tasks including blockquoted tasks with parent linkage, dates, status, and tags', () => {
     const tasks = extractTasksFromMarkdown('Areas/Journal/2026-12-20.md', sampleDaily);
-    expect(tasks).toHaveLength(4);
+    expect(tasks).toHaveLength(5);
     expect(tasks[0].due).toBe('2026-12-20');
     expect(tasks[1].parentLine).toBe(tasks[0].lineNumber);
     expect(tasks[1].scheduled).toBe('2026-12-20');
-    expect(tasks[2].statusType).toBe('DONE');
-    expect(tasks[3].statusType).toBe('CANCELLED');
+    expect(tasks[2].description).toContain('Quoted callout task');
+    expect(tasks[3].statusType).toBe('DONE');
+    expect(tasks[4].statusType).toBe('CANCELLED');
+    expect(tasks[4].isDone).toBe(true);
   });
 
-  it('executes standard directives, compound OR, and filter/group/sort by function', () => {
+  it('matches Obsidian Tasks not done (excludes DONE and CANCELLED) and custom function filters', () => {
     const tasks = extractTasksFromMarkdown('Areas/Journal/2026-12-20.md', sampleDaily);
     const now = new Date(2026, 11, 20, 12, 0, 0);
+
+    const quick = executeTasksQuery('not done\ntags include #quick\nno scheduled date', tasks, now);
+    expect(quick.error).toBeUndefined();
+    expect(quick.tasks.map((t) => t.description)).toEqual(['Quoted callout task #quick']);
 
     const res = executeTasksQuery(
       `not done
