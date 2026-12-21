@@ -171,9 +171,10 @@ export function NoteReader({
     restoredForPath.current = null;
   }, [notePath]);
 
-  // Cmd/Ctrl+S immediate save & Cmd/Ctrl+E cycle Live <-> Source
+  // Cmd/Ctrl+S immediate save & Cmd/Ctrl+E cycle Live <-> Source (never intercept Shift/Alt combos like Cmd+Shift+E)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.shiftKey || e.altKey) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         onChangeContent(content, true);

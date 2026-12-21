@@ -189,10 +189,10 @@ export function App() {
     saveReaderSettings(settings);
   }, [settings]);
 
-  // Global keyboard shortcuts (Cmd/Ctrl+K quick switcher)
+  // Global keyboard shortcuts (Cmd/Ctrl+K quick switcher — ignore Shift/Alt browser combos)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      if (!e.shiftKey && !e.altKey && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setShowQuickSwitcher((v) => !v);
       }

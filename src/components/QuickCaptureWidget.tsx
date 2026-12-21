@@ -316,7 +316,7 @@ export function QuickCaptureWidget({
             refreshSuggest(e.currentTarget.value, e.currentTarget.selectionStart);
           }}
           onKeyDown={(e) => {
-            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'l') {
+            if (!e.shiftKey && !e.altKey && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'l') {
               e.preventDefault();
               const el = e.currentTarget;
               const { nextValue, nextStart, nextEnd } = toggleCheckboxInTextarea(
@@ -335,7 +335,12 @@ export function QuickCaptureWidget({
               return;
             }
 
-            if ((e.metaKey || e.ctrlKey) && (e.key.toLowerCase() === 'b' || e.key.toLowerCase() === 'i')) {
+            if (
+              !e.shiftKey &&
+              !e.altKey &&
+              (e.metaKey || e.ctrlKey) &&
+              (e.key.toLowerCase() === 'b' || e.key.toLowerCase() === 'i')
+            ) {
               e.preventDefault();
               const el = e.currentTarget;
               const marker = e.key.toLowerCase() === 'b' ? '**' : '*';
