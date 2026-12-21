@@ -69,6 +69,14 @@ export function splitFrontmatter(source: string): {
   };
 }
 
+function isValidTagName(tag: string): boolean {
+  if (!tag) return false;
+  if (/^[0-9/_-]+$/.test(tag)) return false;
+  if (/^(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(tag)) return false;
+  if (/^\[object\b/i.test(tag)) return false;
+  return true;
+}
+
 export function normalizeTagList(value: unknown): string[] {
   const result: string[] = [];
   const items: unknown[] = Array.isArray(value)
@@ -77,9 +85,9 @@ export function normalizeTagList(value: unknown): string[] {
       ? []
       : String(value).split(/[,\s]+/);
   for (const item of items) {
-    if (item == null) continue;
+    if (item == null || typeof item === 'object') continue;
     const tag = String(item).replace(/^#/, '').trim();
-    if (!tag || /^[0-9/]+$/.test(tag)) continue;
+    if (!isValidTagName(tag)) continue;
     if (!result.some((existing) => existing.toLowerCase() === tag.toLowerCase())) {
       result.push(tag);
     }
@@ -105,7 +113,7 @@ export function extractInlineTags(body: string): string[] {
   INLINE_TAG_RE.lastIndex = 0;
   while ((match = INLINE_TAG_RE.exec(cleaned)) !== null) {
     const tag = match[2].replace(/^#/, '').trim();
-    if (!tag || /^[0-9/]+$/.test(tag)) continue;
+    if (!isValidTagName(tag)) continue;
     if (!tags.some((t) => t.toLowerCase() === tag.toLowerCase())) {
       tags.push(tag);
     }

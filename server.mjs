@@ -182,6 +182,14 @@ function extractTasks(filePath, source) {
   return tasks;
 }
 
+function isValidTagName(tag) {
+  if (!tag) return false;
+  if (/^[0-9/_-]+$/.test(tag)) return false;
+  if (/^(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(tag)) return false;
+  if (/^\[object\b/i.test(tag)) return false;
+  return true;
+}
+
 function normalizeTags(value) {
   const result = [];
   const items = Array.isArray(value)
@@ -190,9 +198,9 @@ function normalizeTags(value) {
       ? []
       : String(value).split(/[,\s]+/);
   for (const item of items) {
-    if (item == null) continue;
+    if (item == null || typeof item === 'object') continue;
     const tag = String(item).replace(/^#/, '').trim();
-    if (!tag || /^[0-9/]+$/.test(tag)) continue;
+    if (!isValidTagName(tag)) continue;
     if (!result.some((t) => t.toLowerCase() === tag.toLowerCase())) result.push(tag);
   }
   return result;
@@ -210,7 +218,7 @@ function extractInlineTags(body) {
   INLINE_TAG_RE.lastIndex = 0;
   while ((m = INLINE_TAG_RE.exec(cleaned)) !== null) {
     const tag = m[2].replace(/^#/, '').trim();
-    if (!tag || /^[0-9/]+$/.test(tag)) continue;
+    if (!isValidTagName(tag)) continue;
     if (!tags.some((t) => t.toLowerCase() === tag.toLowerCase())) tags.push(tag);
   }
   return tags;

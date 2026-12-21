@@ -217,7 +217,14 @@ export function App() {
 
     const bump = (map: Map<string, number>, raw: string) => {
       const clean = raw.replace(/^#/, '').trim();
-      if (!clean) return;
+      if (
+        !clean ||
+        /^[0-9/_-]+$/.test(clean) ||
+        /^(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(clean) ||
+        /^\[object\b/i.test(clean)
+      ) {
+        return;
+      }
       map.set(clean, (map.get(clean) ?? 0) + 1);
     };
 
