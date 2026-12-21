@@ -1220,7 +1220,7 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
           const s = line.from + m.index;
           const e = s + m[0].length;
           if (inCode(s, e)) continue;
-          const label = m[1];
+          const label = m[1].replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, '$1');
           const rawHref = m[2].trim();
           if (!selectionTouches(state, s, e)) {
             if (/^obsidian:\/\/daily/i.test(rawHref)) {
@@ -1239,8 +1239,8 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
           }
         }
 
-        // Bold **text**
-        const boldRe = /\*\*([^*\n]+)\*\*/g;
+        // Bold **text** (skip backslash-escaped \*\*)
+        const boldRe = /(?<!\\)\*\*([^*\n]+(?<!\\))\*\*/g;
         while ((m = boldRe.exec(text)) !== null) {
           const s = line.from + m.index;
           const e = s + m[0].length;
@@ -1252,8 +1252,8 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
           }
         }
 
-        // Italic *text*
-        const emRe = /(?<!\*)\*([^*\n]+)\*(?!\*)/g;
+        // Italic *text* (skip backslash-escaped \*)
+        const emRe = /(?<![*\\])\*([^*\n]+(?<!\\))\*(?!\*)/g;
         while ((m = emRe.exec(text)) !== null) {
           const s = line.from + m.index;
           const e = s + m[0].length;
@@ -1266,7 +1266,7 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
         }
 
         // Strikethrough ~~text~~
-        const strikeRe = /~~([^~\n]+)~~/g;
+        const strikeRe = /(?<!\\)~~([^~\n]+(?<!\\))~~/g;
         while ((m = strikeRe.exec(text)) !== null) {
           const s = line.from + m.index;
           const e = s + m[0].length;
@@ -1279,7 +1279,7 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
         }
 
         // Highlight ==text==
-        const markRe = /==([^=\n]+)==/g;
+        const markRe = /(?<!\\)==([^=\n]+(?<!\\))==/g;
         while ((m = markRe.exec(text)) !== null) {
           const s = line.from + m.index;
           const e = s + m[0].length;
@@ -1288,6 +1288,16 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
           if (!selectionTouches(state, s, e)) {
             items.push(Decoration.replace({}).range(s, s + 2));
             items.push(Decoration.replace({}).range(e - 2, e));
+          }
+        }
+
+        // CommonMark backslash escapes (\. \- \* \[ \] etc.) — hidden in Live Preview unless cursor touches
+        const escapeRe = /\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g;
+        while ((m = escapeRe.exec(text)) !== null) {
+          const s = line.from + m.index;
+          if (inCode(s, s + 2)) continue;
+          if (!selectionTouches(state, s, s + 2)) {
+            items.push(Decoration.replace({}).range(s, s + 1));
           }
         }
 
