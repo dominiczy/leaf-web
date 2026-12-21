@@ -107,6 +107,7 @@ export function NoteReader({
   const articleRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const restoredForPath = useRef<string | null>(null);
+  const handledSourceNavKey = useRef<string>('');
 
   const currentFolder = useMemo(() => {
     const idx = notePath.lastIndexOf('/');
@@ -220,10 +221,12 @@ export function NoteReader({
     };
   }, [rendered.html, mode, adapter, entries, currentFolder]);
 
-  // Scroll to target heading/line or restore previous reading position
+  // Scroll to target heading/line or restore previous reading position (runs once per navigation)
   useEffect(() => {
+    const navKey = `${notePath}:${navNonce ?? 0}:${targetLine ?? ''}:${targetHeading ?? ''}:${mode}`;
     if (mode === 'source') {
-      if (targetLine && editorRef.current) {
+      if (targetLine && editorRef.current && handledSourceNavKey.current !== navKey) {
+        handledSourceNavKey.current = navKey;
         const lines = content.split(/\r?\n/);
         const clamped = Math.max(1, Math.min(targetLine, lines.length));
         let offset = 0;
@@ -235,7 +238,13 @@ export function NoteReader({
     }
     if (!scrollRef.current) return;
     if (targetLine || targetHeading) {
-      if (mode === 'read' && articleRef.current && targetHeading) {
+      if (
+        mode === 'read' &&
+        articleRef.current &&
+        targetHeading &&
+        handledSourceNavKey.current !== navKey
+      ) {
+        handledSourceNavKey.current = navKey;
         const slug = slugifyHeading(targetHeading);
         const headingEl = articleRef.current.querySelector(`[id="${CSS.escape(slug)}"]`);
         if (headingEl) {
@@ -250,7 +259,7 @@ export function NoteReader({
       restoredForPath.current = notePath;
       scrollRef.current.scrollTop = initialScrollTop ?? 0;
     }
-  }, [notePath, targetHeading, targetLine, navNonce, initialScrollTop, mode, rendered.html, content]);
+  }, [notePath, targetHeading, targetLine, navNonce, initialScrollTop, mode]);
 
   const handleScroll = () => {
     const el = scrollRef.current;

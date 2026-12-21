@@ -682,6 +682,7 @@ kbd {
 .reader-scroll {
   flex: 1;
   overflow-y: auto;
+  overflow-anchor: none;
   padding: 28px 28px 96px;
 }
 

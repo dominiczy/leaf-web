@@ -689,22 +689,19 @@ class ImagePreviewWidget extends WidgetType {
 class TasksBlockWidget extends WidgetType {
   private root: Root | null = null;
   private resizeObserver: ResizeObserver | null = null;
+  private unregister: (() => void) | null = null;
 
   constructor(
     readonly query: string,
-    readonly blockFrom: number,
-    readonly version: number,
+    readonly blockIndex: number,
     readonly cbRef: React.MutableRefObject<LiveCallbacks>,
+    readonly registryRef: React.MutableRefObject<Set<() => void>>,
   ) {
     super();
   }
 
   eq(other: TasksBlockWidget): boolean {
-    return (
-      this.query === other.query &&
-      this.blockFrom === other.blockFrom &&
-      this.version === other.version
-    );
+    return this.query === other.query && this.blockIndex === other.blockIndex;
   }
 
   toDOM(view: EditorView): HTMLElement {
@@ -719,9 +716,10 @@ class TasksBlockWidget extends WidgetType {
     editOverlayBtn.addEventListener('mousedown', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      const livePos = view.posAtDOM(host);
       view.dispatch({
-        effects: editTasksBlockEffect.of(this.blockFrom),
-        selection: EditorSelection.cursor(this.blockFrom + 1),
+        effects: editTasksBlockEffect.of(livePos),
+        selection: EditorSelection.cursor(Math.min(livePos + 1, view.state.doc.length)),
         scrollIntoView: true,
       });
       view.focus();
@@ -731,36 +729,64 @@ class TasksBlockWidget extends WidgetType {
     host.appendChild(mount);
     host.appendChild(editOverlayBtn);
 
-    // Crucial: keep CodeMirror's height map pixel-accurate as React renders & task widgets resize!
+    // Keep CodeMirror's height map accurate AND preserve scroll position if a tasks widget above the viewport grows/shrinks
+    let lastHeight = 0;
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => {
-        view.requestMeasure();
+        const nextHeight = host.getBoundingClientRect().height;
+        const delta = nextHeight - lastHeight;
+        if (lastHeight > 0 && Math.abs(delta) >= 1) {
+          const scrollContainer = host.closest('.reader-scroll') as HTMLElement | null;
+          if (scrollContainer && scrollContainer.scrollTop > 0) {
+            const containerTop = scrollContainer.getBoundingClientRect().top;
+            const hostBottom = host.getBoundingClientRect().bottom;
+            if (hostBottom < containerTop + 120) {
+              scrollContainer.scrollTop = Math.max(0, scrollContainer.scrollTop + delta);
+            }
+          }
+        }
+        if (Math.abs(delta) >= 1) {
+          lastHeight = nextHeight;
+          view.requestMeasure();
+        }
       });
       this.resizeObserver.observe(host);
     }
 
-    const cb = this.cbRef.current;
     this.root = createRoot(mount);
-    this.root.render(
-      <TasksBlockView
-        query={this.query}
-        allTasks={cb.allTasks}
-        indexing={cb.tasksIndexing}
-        entries={cb.entries}
-        suggestedTaskTags={cb.suggestedTaskTags}
-        suggestedNoteTags={cb.suggestedNoteTags}
-        onScanTasks={cb.onScanTasks}
-        onToggleTask={cb.onToggleVaultTask}
-        onEditTask={cb.onEditVaultTask}
-        onCancelTask={cb.onCancelVaultTask}
-        onNavigatePath={cb.onNavigatePath}
-        onNavigateWikilink={cb.onNavigateWikilink}
-      />,
-    );
+    const renderInPlace = () => {
+      if (!this.root) return;
+      const cb = this.cbRef.current;
+      this.root.render(
+        <TasksBlockView
+          query={this.query}
+          allTasks={cb.allTasks}
+          indexing={cb.tasksIndexing}
+          entries={cb.entries}
+          suggestedTaskTags={cb.suggestedTaskTags}
+          suggestedNoteTags={cb.suggestedNoteTags}
+          onScanTasks={cb.onScanTasks}
+          onToggleTask={cb.onToggleVaultTask}
+          onEditTask={cb.onEditVaultTask}
+          onCancelTask={cb.onCancelVaultTask}
+          onNavigatePath={cb.onNavigatePath}
+          onNavigateWikilink={cb.onNavigateWikilink}
+        />,
+      );
+    };
+
+    renderInPlace();
+    this.registryRef.current.add(renderInPlace);
+    this.unregister = () => {
+      this.registryRef.current.delete(renderInPlace);
+    };
+
     return host;
   }
 
   destroy(): void {
+    this.unregister?.();
+    this.unregister = null;
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     const r = this.root;
@@ -777,22 +803,24 @@ class TasksBlockWidget extends WidgetType {
 
 // --- Block Decorations StateField (Tasks Blocks + Inline Image Previews) ---
 
-function createBlockField(cbRef: React.MutableRefObject<LiveCallbacks>) {
+function createBlockField(
+  cbRef: React.MutableRefObject<LiveCallbacks>,
+  registryRef: React.MutableRefObject<Set<() => void>>,
+) {
   interface BlockFieldState {
     decorations: DecorationSet;
-    version: number;
     editingBlockFrom: number | null;
   }
 
   const computeDecorations = (
     state: EditorState,
-    version: number,
     editingBlockFrom: number | null,
   ): { decorations: DecorationSet; editingBlockFrom: number | null } => {
     const decos: Range<Decoration>[] = [];
     const doc = state.doc;
     const totalLines = doc.lines;
     let i = 1;
+    let tasksBlockIndex = 0;
     let nextEditingBlockFrom = editingBlockFrom;
 
     while (i <= totalLines) {
@@ -815,6 +843,7 @@ function createBlockField(cbRef: React.MutableRefObject<LiveCallbacks>) {
           queryLines.push(cur.text);
         }
         if (endLineNum > 0) {
+          const curBlockIndex = tasksBlockIndex++;
           const blockFrom = line.from;
           const blockTo = doc.line(endLineNum).to;
           const isExplicitlyEditing =
@@ -837,9 +866,9 @@ function createBlockField(cbRef: React.MutableRefObject<LiveCallbacks>) {
               Decoration.replace({
                 widget: new TasksBlockWidget(
                   queryLines.join('\n'),
-                  blockFrom,
-                  version,
+                  curBlockIndex,
                   cbRef,
+                  registryRef,
                 ),
                 block: true,
               }).range(blockFrom, blockTo),
@@ -918,11 +947,10 @@ function createBlockField(cbRef: React.MutableRefObject<LiveCallbacks>) {
 
   return StateField.define<BlockFieldState>({
     create(state) {
-      const { decorations } = computeDecorations(state, 0, null);
-      return { decorations, version: 0, editingBlockFrom: null };
+      const { decorations } = computeDecorations(state, null);
+      return { decorations, editingBlockFrom: null };
     },
     update(prev, tr) {
-      let version = prev.version;
       let editingBlockFrom = prev.editingBlockFrom;
       let force = false;
 
@@ -930,10 +958,7 @@ function createBlockField(cbRef: React.MutableRefObject<LiveCallbacks>) {
         editingBlockFrom = tr.changes.mapPos(editingBlockFrom);
       }
       for (const eff of tr.effects) {
-        if (eff.is(refreshWidgetsEffect)) {
-          version = eff.value;
-          force = true;
-        } else if (eff.is(editTasksBlockEffect)) {
+        if (eff.is(editTasksBlockEffect)) {
           editingBlockFrom = eff.value;
           force = true;
         }
@@ -947,10 +972,9 @@ function createBlockField(cbRef: React.MutableRefObject<LiveCallbacks>) {
         return prev;
       }
 
-      const next = computeDecorations(tr.state, version, editingBlockFrom);
+      const next = computeDecorations(tr.state, editingBlockFrom);
       return {
         decorations: next.decorations,
-        version,
         editingBlockFrom: next.editingBlockFrom,
       };
     },
@@ -1399,8 +1423,9 @@ export function LiveMarkdownEditor(props: LiveMarkdownEditorProps) {
   } = props;
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
-  const versionRef = useRef(0);
+  const taskWidgetsRef = useRef<Set<() => void>>(new Set());
   const lastTasksSigRef = useRef('');
+  const lastHandledNavKeyRef = useRef('');
   const cbRef = useRef<LiveCallbacks>(props);
   cbRef.current = props;
 
@@ -1440,7 +1465,7 @@ export function LiveMarkdownEditor(props: LiveMarkdownEditorProps) {
     setSuggest(null);
     dismissedTriggerRef.current = null;
 
-    const blockField = createBlockField(cbRef);
+    const blockField = createBlockField(cbRef, taskWidgetsRef);
     const livePlugin = createLivePreviewPlugin(cbRef);
 
     const evaluateSuggest = (view: EditorView) => {
@@ -1687,10 +1712,8 @@ export function LiveMarkdownEditor(props: LiveMarkdownEditorProps) {
     });
   }, [body]);
 
-  // Refresh Tasks widgets whenever ANY task across the vault changes (status, tag, date, or text)
+  // Re-render mounted Tasks widgets IN PLACE (never destroying/recreating CodeMirror DOM -> zero jump!)
   useEffect(() => {
-    const view = viewRef.current;
-    if (!view) return;
     let hash = 2166136261;
     for (let i = 0; i < allTasks.length; i++) {
       const t = allTasks[i];
@@ -1703,17 +1726,19 @@ export function LiveMarkdownEditor(props: LiveMarkdownEditorProps) {
     const sig = `${tasksIndexing}:${allTasks.length}:${hash >>> 0}`;
     if (sig === lastTasksSigRef.current) return;
     lastTasksSigRef.current = sig;
-    versionRef.current += 1;
-    view.dispatch({
-      effects: refreshWidgetsEffect.of(versionRef.current),
-    });
+    for (const rerender of taskWidgetsRef.current) {
+      rerender();
+    }
   }, [allTasks, tasksIndexing, entries]);
 
-  // Jump directly to a specific line or heading (e.g. clicking a task backlink or [[Note#Heading]])
+  // Jump directly to a specific line or heading ONCE per navigation (never re-fires while editing)
   useEffect(() => {
     if (!scrollTarget || (!scrollTarget.line && !scrollTarget.heading)) return;
+    const navKey = `${notePath}:${scrollTarget.nonce}:${scrollTarget.line ?? ''}:${scrollTarget.heading ?? ''}`;
+    if (lastHandledNavKeyRef.current === navKey) return;
     const view = viewRef.current;
     if (!view) return;
+    lastHandledNavKeyRef.current = navKey;
 
     const doc = view.state.doc;
     let targetLineNum: number | null = null;
