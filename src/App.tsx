@@ -134,11 +134,7 @@ export function App() {
 
   // UI state
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('files');
-  const [sidebarOpen, setSidebarOpen] = useState(() => {
-    const intent = parseUrlIntent();
-    const openingSpecificDoc = Boolean(intent.note || intent.daily || intent.target);
-    return openingSpecificDoc && window.innerWidth >= 1024;
-  });
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [settings, setSettings] = useState<ReaderSettings>(() => loadReaderSettings());
   const [showSettings, setShowSettings] = useState(false);
   const [showQuickSwitcher, setShowQuickSwitcher] = useState(false);
