@@ -20,7 +20,13 @@ import {
   setScheduledDateInDescription,
   toggleTaskAtLine,
 } from '../tasks';
-import { renderObsidianMarkdown } from '../markdown';
+import { appendLineToSection, renderObsidianMarkdown } from '../markdown';
+import {
+  applySuggestionToText,
+  detectSuggestTrigger,
+  rankNoteSuggestions,
+  rankTagSuggestions,
+} from '../editorSuggest';
 import type { NoteMetadata, VaultEntry } from '../../types';
 
 function makeNote(path: string, content: string, opts?: Partial<VaultEntry>): NoteMetadata {
@@ -364,5 +370,87 @@ sort by function task.parent ? 1 : 0`,
     expect(rendered.html).toContain('data-tasks-block="0"');
     expect(rendered.html).toContain('href="?daily=today"');
     expect(rendered.html).toContain('data-wikilink="Home"');
+  });
+});
+
+describe('editor [[ wikilink and # tag autocomplete', () => {
+  const sampleEntries: VaultEntry[] = [
+    { path: 'Projects/Alpha Launch.md', name: 'Alpha Launch.md', basename: 'Alpha Launch', folder: 'Projects', ext: 'md', isDir: false, ctime: 0, mtime: 200, size: 100 },
+    { path: 'Areas/Notes/Meeting.md', name: 'Meeting.md', basename: 'Meeting', folder: 'Areas/Notes', ext: 'md', isDir: false, ctime: 0, mtime: 100, size: 100 },
+    { path: 'Archive/Meeting.md', name: 'Meeting.md', basename: 'Meeting', folder: 'Archive', ext: 'md', isDir: false, ctime: 0, mtime: 50, size: 100 },
+    { path: 'Resources/Clippings/Focus.md', name: 'Focus.md', basename: 'Focus', folder: 'Resources/Clippings', ext: 'md', isDir: false, ctime: 0, mtime: 300, size: 100 },
+  ];
+
+  it('detects [[ wikilink and # tag triggers while ignoring headings and inline code', () => {
+    const wiki = detectSuggestTrigger('Check [[alp', 11);
+    expect(wiki).toMatchObject({ kind: 'wikilink', query: 'alp', start: 6, end: 11, hasClosingBrackets: false });
+
+    const wikiClosed = detectSuggestTrigger('Check [[alp]]', 11);
+    expect(wikiClosed?.hasClosingBrackets).toBe(true);
+
+    expect(detectSuggestTrigger('#', 1)).toBeNull();
+    expect(detectSuggestTrigger('`[[code`', 7)).toBeNull();
+
+    const tag = detectSuggestTrigger('Follow up #ag', 13);
+    expect(tag).toMatchObject({ kind: 'tag', query: 'ag', start: 10, end: 13 });
+  });
+
+  it('ranks notes with shortest unique target and disambiguates duplicate basenames', () => {
+    const alpha = rankNoteSuggestions('alp', sampleEntries);
+    expect(alpha[0].insertText).toBe('Alpha Launch');
+
+    const dups = rankNoteSuggestions('Meeting', sampleEntries);
+    expect(dups[0].insertText).toBe('Areas/Notes/Meeting');
+    expect(dups[1].insertText).toBe('Archive/Meeting');
+
+    const trigger = detectSuggestTrigger('See [[alp]] later', 9)!;
+    const applied = applySuggestionToText('See [[alp]] later', trigger, alpha[0]);
+    expect(applied.nextText).toBe('See [[Alpha Launch]] later');
+  });
+
+  it('ranks tags by relevance and inserts #tag cleanly with trailing space', () => {
+    const ranked = rankTagSuggestions('ag', ['quick', 'agenda', 'reading/articles']);
+    expect(ranked[0].insertText).toBe('agenda');
+
+    const trigger = detectSuggestTrigger('Call team #ag', 13)!;
+    const applied = applySuggestionToText('Call team #ag', trigger, ranked[0]);
+    expect(applied.nextText).toBe('Call team #agenda ');
+  });
+
+  it('appends quick captures cleanly under ## Open loops without disturbing following sections', () => {
+    const doc = [
+      '## Quick items',
+      '```tasks',
+      'not done',
+      '```',
+      '',
+      '## Open loops',
+      '',
+      '## Voice notes',
+      '',
+    ].join('\n');
+
+    const after1 = appendLineToSection(doc, 'Open loops', '- [ ] Check metrics #quick');
+    expect(after1).toBe(
+      [
+        '## Quick items',
+        '```tasks',
+        'not done',
+        '```',
+        '',
+        '## Open loops',
+        '- [ ] Check metrics #quick',
+        '',
+        '## Voice notes',
+        '',
+      ].join('\n'),
+    );
+
+    const after2 = appendLineToSection(after1, 'Open loops', '- [ ] Email [[Alice]]');
+    expect(after2).toContain('- [ ] Check metrics #quick\n- [ ] Email [[Alice]]\n\n## Voice notes');
+
+    // Falls back to creating ## Open loops when missing
+    const noSection = appendLineToSection('# Today\n\nHello', 'Open loops', '- [ ] New item');
+    expect(noSection).toBe('# Today\n\nHello\n\n## Open loops\n- [ ] New item\n');
   });
 });

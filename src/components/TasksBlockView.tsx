@@ -24,7 +24,16 @@ import {
 } from '../lib/tasks';
 import { useTodayDate } from '../lib/useTodayDate';
 import { buildNoteHref, buildTargetHref } from '../lib/markdown';
+import {
+  applySuggestionToText,
+  detectSuggestTrigger,
+  rankNoteSuggestions,
+  rankTagSuggestions,
+  type SuggestItem,
+  type SuggestTrigger,
+} from '../lib/editorSuggest';
 import { isModifiedClick } from '../lib/vaultUtils';
+import { EditorSuggestMenu } from './EditorSuggestMenu';
 import { TagPickerButton } from './TagPickerButton';
 
 interface TasksBlockViewProps {
@@ -33,6 +42,7 @@ interface TasksBlockViewProps {
   indexing: boolean;
   entries: VaultEntry[];
   suggestedTaskTags?: string[];
+  suggestedNoteTags?: string[];
   onScanTasks?: () => void;
   onToggleTask: (task: VaultTask) => Promise<void>;
   onEditTask?: (task: VaultTask, nextDescription: string) => Promise<void>;
@@ -122,6 +132,7 @@ export function TasksBlockView({
   indexing,
   entries,
   suggestedTaskTags = [],
+  suggestedNoteTags = [],
   onToggleTask,
   onEditTask,
   onCancelTask,
@@ -133,7 +144,59 @@ export function TasksBlockView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
+  const [taskSuggest, setTaskSuggest] = useState<{
+    trigger: SuggestTrigger;
+    items: SuggestItem[];
+    activeIndex: number;
+  } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const combinedTags = useMemo(
+    () => [...suggestedTaskTags, ...suggestedNoteTags],
+    [suggestedTaskTags, suggestedNoteTags],
+  );
+
+  const refreshTaskSuggest = (draft: string, cursorPos: number | null) => {
+    if (cursorPos === null) {
+      setTaskSuggest(null);
+      return;
+    }
+    const trigger = detectSuggestTrigger(draft, cursorPos);
+    if (!trigger) {
+      setTaskSuggest(null);
+      return;
+    }
+    const items =
+      trigger.kind === 'wikilink'
+        ? rankNoteSuggestions(trigger.query, entries, 10)
+        : rankTagSuggestions(trigger.query, combinedTags, 10);
+    if (items.length === 0) {
+      setTaskSuggest(null);
+      return;
+    }
+    setTaskSuggest((prev) => ({
+      trigger,
+      items,
+      activeIndex:
+        prev && prev.trigger.kind === trigger.kind
+          ? Math.min(prev.activeIndex, items.length - 1)
+          : 0,
+    }));
+  };
+
+  const applyTaskSuggestion = (item: SuggestItem) => {
+    if (!taskSuggest) return;
+    const { nextText, nextCursor } = applySuggestionToText(editDraft, taskSuggest.trigger, item);
+    setEditDraft(nextText);
+    setTaskSuggest(null);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      autoResize(el);
+      el.focus();
+      el.setSelectionRange(nextCursor, nextCursor);
+    });
+  };
 
   const todayStr = useTodayDate();
   const result = useMemo(
@@ -162,6 +225,7 @@ export function TasksBlockView({
     setEditingId(task.id);
     setEditDraft(task.description);
     setEditError(null);
+    setTaskSuggest(null);
     requestAnimationFrame(() => {
       if (textareaRef.current) {
         autoResize(textareaRef.current);
@@ -223,28 +287,90 @@ export function TasksBlockView({
       return (
         <li key={task.id} className="tasks-widget-item editing">
           <div className="task-inline-editor">
-            <textarea
-              ref={textareaRef}
-              rows={3}
-              className="task-inline-textarea"
-              value={editDraft}
-              disabled={isBusy}
-              placeholder="Edit task text, links, tags, or dates…"
-              onChange={(e) => {
-                setEditDraft(e.target.value);
-                autoResize(e.target);
-              }}
-              onKeyDown={(e) => {
-                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                  e.preventDefault();
-                  void saveEdit(task);
-                } else if (e.key === 'Escape') {
-                  e.preventDefault();
-                  setEditingId(null);
-                  setEditError(null);
-                }
-              }}
-            />
+            <div className="task-textarea-wrap">
+              <textarea
+                ref={textareaRef}
+                rows={3}
+                className="task-inline-textarea"
+                value={editDraft}
+                disabled={isBusy}
+                placeholder="Edit task text, type [[ to link a note or # for tags…"
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setEditDraft(val);
+                  autoResize(e.target);
+                  refreshTaskSuggest(val, e.target.selectionStart);
+                }}
+                onClick={(e) => {
+                  refreshTaskSuggest(e.currentTarget.value, e.currentTarget.selectionStart);
+                }}
+                onKeyUp={(e) => {
+                  if (['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(e.key)) return;
+                  refreshTaskSuggest(e.currentTarget.value, e.currentTarget.selectionStart);
+                }}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                    e.preventDefault();
+                    setTaskSuggest(null);
+                    void saveEdit(task);
+                    return;
+                  }
+                  if (taskSuggest && taskSuggest.items.length > 0) {
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setTaskSuggest((prev) =>
+                        prev
+                          ? { ...prev, activeIndex: (prev.activeIndex + 1) % prev.items.length }
+                          : null,
+                      );
+                      return;
+                    }
+                    if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setTaskSuggest((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              activeIndex:
+                                (prev.activeIndex - 1 + prev.items.length) % prev.items.length,
+                            }
+                          : null,
+                      );
+                      return;
+                    }
+                    if (e.key === 'Enter' || e.key === 'Tab') {
+                      e.preventDefault();
+                      const chosen = taskSuggest.items[taskSuggest.activeIndex];
+                      if (chosen) applyTaskSuggestion(chosen);
+                      return;
+                    }
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setTaskSuggest(null);
+                      return;
+                    }
+                  }
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setEditingId(null);
+                    setEditError(null);
+                    setTaskSuggest(null);
+                  }
+                }}
+              />
+              {taskSuggest && (
+                <EditorSuggestMenu
+                  kind={taskSuggest.trigger.kind}
+                  items={taskSuggest.items}
+                  activeIndex={taskSuggest.activeIndex}
+                  className="inline-task-suggest"
+                  onHoverIndex={(idx) =>
+                    setTaskSuggest((prev) => (prev ? { ...prev, activeIndex: idx } : null))
+                  }
+                  onSelect={applyTaskSuggestion}
+                />
+              )}
+            </div>
 
             {/* Clickable Tags Row — remove with × or add/toggle from vault suggestions */}
             <div className="task-inline-tags-row">
@@ -353,7 +479,7 @@ export function TasksBlockView({
                 <span />
               )}
               <div className="task-inline-footer-actions">
-                <span className="task-shortcut-hint">⌘↵ Save · Esc Cancel</span>
+                <span className="task-shortcut-hint">[[ link · # tag · ⌘↵ Save · Esc Cancel</span>
                 <button
                   type="button"
                   className="btn btn-ghost btn-xs"

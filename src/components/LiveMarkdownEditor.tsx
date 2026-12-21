@@ -1,8 +1,10 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import {
   EditorSelection,
   EditorState,
+  Prec,
   RangeSetBuilder,
   StateEffect,
   StateField,
@@ -39,8 +41,17 @@ import {
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import type { VaultAdapter, VaultEntry, VaultTask } from '../types';
 import { buildNoteHref, buildTargetHref, slugifyHeading } from '../lib/markdown';
+import {
+  applySuggestionToText,
+  detectSuggestTrigger,
+  rankNoteSuggestions,
+  rankTagSuggestions,
+  type SuggestItem,
+  type SuggestTrigger,
+} from '../lib/editorSuggest';
 import { formatLocalDate } from '../lib/tasks';
 import { isModifiedClick, resolveVaultTarget } from '../lib/vaultUtils';
+import { EditorSuggestMenu } from './EditorSuggestMenu';
 import { TasksBlockView } from './TasksBlockView';
 
 interface LiveCallbacks {
@@ -49,6 +60,7 @@ interface LiveCallbacks {
   entries: VaultEntry[];
   allTasks: VaultTask[];
   tasksIndexing: boolean;
+  suggestedNoteTags?: string[];
   suggestedTaskTags?: string[];
   onChange: (nextBody: string, immediate?: boolean) => void;
   onNavigateWikilink: (target: string) => void;
@@ -179,12 +191,15 @@ const markdownFoldService = foldService.of((state, lineStart, lineEnd) => {
 
 // --- Obsidian Keyboard Shortcuts ---
 
-/** Cmd/Ctrl+L: Cycle plain line -> `- [ ] ` -> `- [x]  ✅ YYYY-MM-DD` -> `- [ ] ` (Obsidian behavior). */
+/** Cmd/Ctrl+L: Cycle plain line -> `- [ ] ` -> `- [x]  ✅ YYYY-MM-DD` -> `- [ ] ` and keep cursor after the checkbox. */
 function toggleCheckboxCommand(view: EditorView): boolean {
   const { state } = view;
   const today = formatLocalDate(new Date());
   const seenLines = new Set<number>();
-  const changes: ChangeSpec[] = [];
+  const lineEdits = new Map<
+    number,
+    { from: number; to: number; insert: string; oldPrefixLen: number; newPrefixLen: number }
+  >();
 
   for (const range of state.selection.ranges) {
     const fromLine = state.doc.lineAt(range.from).number;
@@ -204,47 +219,79 @@ function toggleCheckboxCommand(view: EditorView): boolean {
           taskMatch[1].length,
           taskMatch[1].length + text.slice(taskMatch[1].length).indexOf('[') + 1,
         );
-        if (isDone) {
-          const cleaned = rest.replace(/\s*✅\s*\d{4}-\d{2}-\d{2}/g, '');
-          changes.push({
-            from: line.from,
-            to: line.to,
-            insert: `${prefix}${bulletAndBracket} ]${taskMatch[3]}${cleaned}`,
-          });
-        } else {
-          const cleaned = rest.replace(/\s*✅\s*\d{4}-\d{2}-\d{2}/g, '');
-          changes.push({
-            from: line.from,
-            to: line.to,
-            insert: `${prefix}${bulletAndBracket}x]${taskMatch[3]}${cleaned} ✅ ${today}`,
-          });
-        }
+        const newHead = `${prefix}${bulletAndBracket}${isDone ? ' ' : 'x'}]${taskMatch[3]}`;
+        const oldPrefixLen = text.length - rest.length;
+        const cleaned = rest.replace(/\s*✅\s*\d{4}-\d{2}-\d{2}/g, '');
+        const insert = isDone ? `${newHead}${cleaned}` : `${newHead}${cleaned} ✅ ${today}`;
+        lineEdits.set(ln, {
+          from: line.from,
+          to: line.to,
+          insert,
+          oldPrefixLen,
+          newPrefixLen: newHead.length,
+        });
         continue;
       }
 
       const listMatch = LIST_LINE_RE.exec(text);
       if (listMatch) {
         const marker = listMatch[2] ? listMatch[2] : `${listMatch[3]}.`;
-        changes.push({
+        const newHead = `${listMatch[1]}${marker} [ ] `;
+        const oldPrefixLen = text.length - listMatch[5].length;
+        lineEdits.set(ln, {
           from: line.from,
           to: line.to,
-          insert: `${listMatch[1]}${marker} [ ] ${listMatch[5]}`,
+          insert: `${newHead}${listMatch[5]}`,
+          oldPrefixLen,
+          newPrefixLen: newHead.length,
         });
         continue;
       }
 
       const leadingWs = text.match(/^[ \t]*/)?.[0] ?? '';
       const rest = text.slice(leadingWs.length);
-      changes.push({
+      const newHead = `${leadingWs}- [ ] `;
+      lineEdits.set(ln, {
         from: line.from,
         to: line.to,
-        insert: `${leadingWs}- [ ] ${rest}`,
+        insert: `${newHead}${rest}`,
+        oldPrefixLen: leadingWs.length,
+        newPrefixLen: newHead.length,
       });
     }
   }
 
-  if (changes.length === 0) return false;
-  view.dispatch({ changes });
+  if (lineEdits.size === 0) return false;
+
+  const sortedEdits = Array.from(lineEdits.entries()).sort((a, b) => a[0] - b[0]);
+  const changes: ChangeSpec[] = sortedEdits.map(([, e]) => ({
+    from: e.from,
+    to: e.to,
+    insert: e.insert,
+  }));
+
+  const changeSet = state.changes(changes);
+  const mapPosAfterCheckbox = (oldPos: number): number => {
+    const line = state.doc.lineAt(oldPos);
+    const edit = lineEdits.get(line.number);
+    if (!edit) return changeSet.mapPos(oldPos, 1);
+    const newLineFrom = changeSet.mapPos(line.from, -1);
+    const colInOld = oldPos - line.from;
+    const offsetInRest = Math.max(0, colInOld - edit.oldPrefixLen);
+    const targetCol = Math.min(edit.insert.length, edit.newPrefixLen + offsetInRest);
+    return newLineFrom + targetCol;
+  };
+
+  const nextRanges = state.selection.ranges.map((r) =>
+    r.empty
+      ? EditorSelection.cursor(mapPosAfterCheckbox(r.head))
+      : EditorSelection.range(mapPosAfterCheckbox(r.anchor), mapPosAfterCheckbox(r.head)),
+  );
+
+  view.dispatch({
+    changes: changeSet,
+    selection: EditorSelection.create(nextRanges, state.selection.mainIndex),
+  });
   return true;
 }
 
@@ -700,6 +747,7 @@ class TasksBlockWidget extends WidgetType {
         indexing={cb.tasksIndexing}
         entries={cb.entries}
         suggestedTaskTags={cb.suggestedTaskTags}
+        suggestedNoteTags={cb.suggestedNoteTags}
         onScanTasks={cb.onScanTasks}
         onToggleTask={cb.onToggleVaultTask}
         onEditTask={cb.onEditVaultTask}
@@ -1302,6 +1350,29 @@ function createLivePreviewPlugin(cbRef: React.MutableRefObject<LiveCallbacks>) {
   );
 }
 
+interface LiveSuggestPopupState {
+  trigger: SuggestTrigger;
+  lineFrom: number;
+  lineText: string;
+  items: SuggestItem[];
+  activeIndex: number;
+  left: number;
+  top: number;
+  placeAbove: boolean;
+}
+
+function isLineInsideFence(state: EditorState, lineNumber: number): boolean {
+  let inFence = false;
+  for (let ln = 1; ln <= lineNumber; ln++) {
+    const txt = state.doc.line(ln).text;
+    if (/^[ \t]*(?:>[ \t]*)?(?:```|~~~)/.test(txt)) {
+      if (ln === lineNumber) return true;
+      inFence = !inFence;
+    }
+  }
+  return inFence;
+}
+
 export function LiveMarkdownEditor(props: LiveMarkdownEditorProps) {
   const {
     notePath,
@@ -1321,13 +1392,109 @@ export function LiveMarkdownEditor(props: LiveMarkdownEditorProps) {
   const cbRef = useRef<LiveCallbacks>(props);
   cbRef.current = props;
 
+  const [suggest, setSuggest] = useState<LiveSuggestPopupState | null>(null);
+  const suggestRef = useRef<LiveSuggestPopupState | null>(null);
+  suggestRef.current = suggest;
+  const dismissedTriggerRef = useRef<string | null>(null);
+
+  const applyLiveSuggestion = (item: SuggestItem) => {
+    const view = viewRef.current;
+    const cur = suggestRef.current;
+    if (!view || !cur) return;
+    const { replaceFrom, replaceTo, insert, nextCursor } = applySuggestionToText(
+      cur.lineText,
+      cur.trigger,
+      item,
+    );
+    const from = cur.lineFrom + replaceFrom;
+    const to = cur.lineFrom + replaceTo;
+    if (from < 0 || to > view.state.doc.length) return;
+    view.dispatch({
+      changes: { from, to, insert },
+      selection: EditorSelection.cursor(cur.lineFrom + nextCursor),
+    });
+    dismissedTriggerRef.current = null;
+    setSuggest(null);
+    view.focus();
+  };
+
+  const applyLiveSuggestionRef = useRef(applyLiveSuggestion);
+  applyLiveSuggestionRef.current = applyLiveSuggestion;
+
   // Mount fresh CodeMirror 6 instance only when switching notes
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
+    setSuggest(null);
+    dismissedTriggerRef.current = null;
 
     const blockField = createBlockField(cbRef);
     const livePlugin = createLivePreviewPlugin(cbRef);
+
+    const evaluateSuggest = (view: EditorView) => {
+      if (!view.hasFocus) {
+        setSuggest(null);
+        return;
+      }
+      const sel = view.state.selection.main;
+      if (!sel.empty) {
+        setSuggest(null);
+        return;
+      }
+      const line = view.state.doc.lineAt(sel.head);
+      if (isLineInsideFence(view.state, line.number)) {
+        setSuggest(null);
+        return;
+      }
+      const col = sel.head - line.from;
+      const trigger = detectSuggestTrigger(line.text, col);
+      if (!trigger) {
+        dismissedTriggerRef.current = null;
+        setSuggest(null);
+        return;
+      }
+      const key = `${trigger.kind}:${line.from + trigger.start}`;
+      if (dismissedTriggerRef.current === key) {
+        setSuggest(null);
+        return;
+      }
+
+      const cb = cbRef.current;
+      const allTags = [...(cb.suggestedNoteTags ?? []), ...(cb.suggestedTaskTags ?? [])];
+      const items =
+        trigger.kind === 'wikilink'
+          ? rankNoteSuggestions(trigger.query, cb.entries, 12)
+          : rankTagSuggestions(trigger.query, allTags, 12);
+      if (items.length === 0) {
+        setSuggest(null);
+        return;
+      }
+
+      const coords = view.coordsAtPos(sel.head);
+      if (!coords) {
+        setSuggest(null);
+        return;
+      }
+      const menuWidth = 310;
+      const left = Math.max(12, Math.min(coords.left, window.innerWidth - menuWidth - 12));
+      const spaceBelow = window.innerHeight - coords.bottom;
+      const placeAbove = spaceBelow < 240 && coords.top > 240;
+      const top = placeAbove ? coords.top - 6 : coords.bottom + 6;
+
+      setSuggest((prev) => ({
+        trigger,
+        lineFrom: line.from,
+        lineText: line.text,
+        items,
+        activeIndex:
+          prev && prev.trigger.kind === trigger.kind
+            ? Math.min(prev.activeIndex, items.length - 1)
+            : 0,
+        left,
+        top,
+        placeAbove,
+      }));
+    };
 
     const state = EditorState.create({
       doc: body,
@@ -1340,6 +1507,72 @@ export function LiveMarkdownEditor(props: LiveMarkdownEditorProps) {
           placeholderText: '…',
         }),
         highlightLineField,
+        Prec.highest(
+          keymap.of([
+            {
+              key: 'ArrowDown',
+              run: () => {
+                const cur = suggestRef.current;
+                if (!cur || cur.items.length === 0) return false;
+                setSuggest((prev) =>
+                  prev
+                    ? { ...prev, activeIndex: (prev.activeIndex + 1) % prev.items.length }
+                    : null,
+                );
+                return true;
+              },
+            },
+            {
+              key: 'ArrowUp',
+              run: () => {
+                const cur = suggestRef.current;
+                if (!cur || cur.items.length === 0) return false;
+                setSuggest((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        activeIndex:
+                          (prev.activeIndex - 1 + prev.items.length) % prev.items.length,
+                      }
+                    : null,
+                );
+                return true;
+              },
+            },
+            {
+              key: 'Enter',
+              run: () => {
+                const cur = suggestRef.current;
+                if (!cur || cur.items.length === 0) return false;
+                const chosen = cur.items[cur.activeIndex];
+                if (!chosen) return false;
+                applyLiveSuggestionRef.current(chosen);
+                return true;
+              },
+            },
+            {
+              key: 'Tab',
+              run: () => {
+                const cur = suggestRef.current;
+                if (!cur || cur.items.length === 0) return false;
+                const chosen = cur.items[cur.activeIndex];
+                if (!chosen) return false;
+                applyLiveSuggestionRef.current(chosen);
+                return true;
+              },
+            },
+            {
+              key: 'Escape',
+              run: () => {
+                const cur = suggestRef.current;
+                if (!cur) return false;
+                dismissedTriggerRef.current = `${cur.trigger.kind}:${cur.lineFrom + cur.trigger.start}`;
+                setSuggest(null);
+                return true;
+              },
+            },
+          ]),
+        ),
         keymap.of([
           {
             key: 'Mod-s',
@@ -1381,9 +1614,18 @@ export function LiveMarkdownEditor(props: LiveMarkdownEditorProps) {
         placeholder('Start writing…'),
         blockField,
         livePlugin,
+        EditorView.domEventHandlers({
+          blur: () => {
+            setSuggest(null);
+            return false;
+          },
+        }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
             cbRef.current.onChange(update.state.doc.toString(), false);
+          }
+          if (update.docChanged || update.selectionSet || update.focusChanged) {
+            evaluateSuggest(update.view);
           }
         }),
       ],
@@ -1524,14 +1766,35 @@ export function LiveMarkdownEditor(props: LiveMarkdownEditorProps) {
   }, [notePath, scrollTarget?.nonce, scrollTarget?.line, scrollTarget?.heading]);
 
   return (
-    <div
-      ref={hostRef}
-      className={`live-editor-host ${fontClass}`}
-      style={{
-        maxWidth: lineWidth,
-        fontSize: `${fontSize}px`,
-      }}
-    />
+    <>
+      <div
+        ref={hostRef}
+        className={`live-editor-host ${fontClass}`}
+        style={{
+          maxWidth: lineWidth,
+          fontSize: `${fontSize}px`,
+        }}
+      />
+      {suggest &&
+        createPortal(
+          <EditorSuggestMenu
+            kind={suggest.trigger.kind}
+            items={suggest.items}
+            activeIndex={suggest.activeIndex}
+            style={{
+              position: 'fixed',
+              left: suggest.left,
+              top: suggest.top,
+              transform: suggest.placeAbove ? 'translateY(-100%)' : undefined,
+            }}
+            onHoverIndex={(idx) =>
+              setSuggest((prev) => (prev ? { ...prev, activeIndex: idx } : null))
+            }
+            onSelect={applyLiveSuggestion}
+          />,
+          document.body,
+        )}
+    </>
   );
 }
 

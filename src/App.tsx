@@ -41,7 +41,7 @@ import {
   patchFrontmatter,
 } from './lib/frontmatter';
 import { extractBaseFolders, parseBaseFile } from './lib/bases';
-import { buildNoteHref } from './lib/markdown';
+import { appendLineToSection, buildNoteHref } from './lib/markdown';
 import {
   cancelTaskAtLine,
   editTaskAtLine,
@@ -71,6 +71,7 @@ import { FileTreePane } from './components/FileTreePane';
 import { NoteReader, type EditorMode } from './components/NoteReader';
 import { ProgressRing } from './components/ProgressRing';
 import { PropertiesModal } from './components/PropertiesModal';
+import { QuickCaptureWidget } from './components/QuickCaptureWidget';
 import { QuickSwitcher } from './components/QuickSwitcher';
 import { VaultPicker } from './components/VaultPicker';
 
@@ -583,6 +584,7 @@ export function App() {
     async (
       rawDate: string,
       override?: {
+        heading?: string | null;
         vaultAdapter?: VaultAdapter;
         vaultEntries?: VaultEntry[];
         config?: DailyNotesConfig;
@@ -600,7 +602,10 @@ export function App() {
       // Try reading directly first (works immediately in Browser Mode without listing the folder!)
       try {
         await activeAdapter.readFile(targetPath);
-        await openPath(targetPath, { vaultAdapter: activeAdapter });
+        await openPath(targetPath, {
+          heading: override?.heading ?? null,
+          vaultAdapter: activeAdapter,
+        });
         return;
       } catch {
         // File does not exist yet — create from template below
@@ -636,12 +641,125 @@ export function App() {
         } else {
           setEntries(await activeAdapter.listEntries());
         }
-        await openPath(targetPath, { vaultAdapter: activeAdapter });
+        await openPath(targetPath, {
+          heading: override?.heading ?? null,
+          vaultAdapter: activeAdapter,
+        });
       } catch (err) {
         setDocError(err instanceof Error ? err.message : 'Could not create daily note.');
       }
     },
     [adapter, entries, dailyConfig, openPath, ensureDirLoaded],
+  );
+
+  // Immediately append a quick-captured note/task into today's `## Open loops` section
+  const handleQuickCaptureToOpenLoops = useCallback(
+    async (rawText: string, asTask: boolean) => {
+      if (!adapter) return;
+      const dateStr = formatLocalDate(new Date());
+      const targetPath = buildDailyDatePath(dateStr, entries, dailyConfig);
+
+      const formattedLines = rawText
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .map((line) => {
+          if (/^(?:[-*+]|\d+\.)\s+/.test(line)) return line;
+          return asTask ? `- [ ] ${line}` : `- ${line}`;
+        });
+      if (formattedLines.length === 0) return;
+
+      const isCurrentlyOpen = activePath === targetPath;
+      let existingContent = '';
+      let existingMtime: number | undefined;
+      let createdNewFile = false;
+
+      if (isCurrentlyOpen) {
+        if (saveTimerRef.current) {
+          window.clearTimeout(saveTimerRef.current);
+          saveTimerRef.current = null;
+        }
+        existingContent = activeContent;
+        existingMtime = activeMtime;
+      } else {
+        try {
+          const file = await adapter.readFile(targetPath);
+          existingContent = file.content;
+          existingMtime = file.mtime;
+        } catch {
+          // Today's daily note doesn't exist yet — create from template
+          existingContent = `---\ntype: daily\n---\n\n# ${dateStr}\n\n## Open loops\n`;
+          if (dailyConfig.template) {
+            const tplCandidates = [
+              dailyConfig.template.endsWith('.md')
+                ? dailyConfig.template
+                : `${dailyConfig.template}.md`,
+              dailyConfig.template,
+            ];
+            for (const cand of tplCandidates) {
+              try {
+                const tpl = await adapter.readFile(cand);
+                existingContent = tpl.content
+                  .replace(/\{\{date(?::[^}]*)?\}\}/g, dateStr)
+                  .replace(/\{\{title\}\}/g, dateStr);
+                break;
+              } catch {
+                // try next candidate
+              }
+            }
+          }
+          createdNewFile = true;
+        }
+      }
+
+      const nextContent = appendLineToSection(existingContent, 'Open loops', formattedLines);
+      let nextMtime: number;
+      if (createdNewFile) {
+        const created = await adapter.createFile(targetPath, nextContent);
+        nextMtime = created.mtime;
+        const folder = targetPath.includes('/')
+          ? targetPath.slice(0, targetPath.lastIndexOf('/'))
+          : '';
+        loadedDirsRef.current.delete(folder);
+        if (adapter.listDir) {
+          void ensureDirLoaded(folder, adapter);
+        } else {
+          void adapter.listEntries().then(setEntries);
+        }
+      } else {
+        const res = await adapter.writeFile(targetPath, nextContent, existingMtime);
+        nextMtime = res.mtime;
+      }
+
+      if (isCurrentlyOpen) {
+        setActiveContent(nextContent);
+        setActiveMtime(nextMtime);
+        setSaveStatus('saved');
+      }
+
+      const parts = targetPath.split('/');
+      const name = parts[parts.length - 1];
+      const folder = parts.slice(0, -1).join('/');
+      const entry: VaultEntry = {
+        path: targetPath,
+        name,
+        basename: name.replace(/\.md$/i, ''),
+        folder,
+        ext: 'md',
+        isDir: false,
+        ctime: nextMtime,
+        mtime: nextMtime,
+        size: nextContent.length,
+      };
+      const meta = buildNoteMetadata(entry, nextContent);
+      setNotesByPath((prev) => {
+        const next = new Map(prev);
+        next.set(targetPath, meta);
+        return next;
+      });
+      adapter.updateCachedNote?.(meta);
+    },
+    [adapter, entries, dailyConfig, activePath, activeContent, activeMtime, ensureDirLoaded],
   );
 
   // On-demand Clippings loader for Browser Mode (indexes ONLY Resources/Clippings, matching Leaf Reader)
@@ -1925,6 +2043,14 @@ export function App() {
           onClose={() => setShowQuickSwitcher(false)}
         />
       )}
+
+      {/* Always-available Quick Capture widget -> today's Open loops */}
+      <QuickCaptureWidget
+        entries={entries}
+        suggestedTags={[...tagSuggestions.taskTags, ...tagSuggestions.noteTags]}
+        onCapture={handleQuickCaptureToOpenLoops}
+        onOpenTodayOpenLoops={() => void openDailyDate('today', { heading: 'Open loops' })}
+      />
 
       {/* Switch Vault Modal */}
       {showVaultPicker && (

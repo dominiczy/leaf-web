@@ -473,6 +473,7 @@ export function NoteReader({
                   entries={entries}
                   allTasks={allTasks}
                   tasksIndexing={tasksIndexing}
+                  suggestedNoteTags={suggestedNoteTags}
                   suggestedTaskTags={suggestedTaskTags}
                   fontClass={fontClass}
                   fontSize={settings.fontSize}
@@ -509,6 +510,7 @@ export function NoteReader({
                         indexing={tasksIndexing}
                         entries={entries}
                         suggestedTaskTags={suggestedTaskTags}
+                        suggestedNoteTags={suggestedNoteTags}
                         onScanTasks={onScanTasks}
                         onToggleTask={onToggleVaultTask}
                         onEditTask={onEditVaultTask}

@@ -45,6 +45,64 @@ export function buildNoteHref(
   return `?${params.toString()}`;
 }
 
+/**
+ * Append one or more lines cleanly under a Markdown heading (e.g. `## Open loops`),
+ * preserving blank-line spacing before the following heading, or create the section if absent.
+ */
+export function appendLineToSection(
+  source: string,
+  headingName: string,
+  entryLines: string | string[],
+): string {
+  const newline = source.includes('\r\n') ? '\r\n' : '\n';
+  const toInsert = (Array.isArray(entryLines) ? entryLines : entryLines.split(/\r?\n/))
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim().length > 0);
+  if (toInsert.length === 0) return source;
+
+  const lines = source.split(/\r?\n/);
+  const wanted = headingName.trim().toLowerCase();
+  const wantedSlug = slugifyHeading(headingName);
+
+  let headingIdx = -1;
+  let headingLevel = 2;
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^(#{1,6})\s+(.+?)\s*$/.exec(lines[i]);
+    if (!m) continue;
+    const text = m[2].replace(/\s+#+\s*$/, '').trim();
+    if (text.toLowerCase() === wanted || slugifyHeading(text) === wantedSlug) {
+      headingIdx = i;
+      headingLevel = m[1].length;
+      break;
+    }
+  }
+
+  if (headingIdx === -1) {
+    const trimmedEnd = source.replace(/(?:\r?\n)+$/, '');
+    const sep = trimmedEnd.length > 0 ? `${newline}${newline}` : '';
+    return `${trimmedEnd}${sep}## ${headingName}${newline}${toInsert.join(newline)}${newline}`;
+  }
+
+  // Find the end of this heading's section (next heading of same or higher level)
+  let sectionEnd = lines.length;
+  for (let i = headingIdx + 1; i < lines.length; i++) {
+    const m = /^(#{1,6})\s+/.exec(lines[i]);
+    if (m && m[1].length <= headingLevel) {
+      sectionEnd = i;
+      break;
+    }
+  }
+
+  // Walk back over trailing blank lines before the next heading so spacing stays neat
+  let insertAfter = sectionEnd - 1;
+  while (insertAfter > headingIdx && lines[insertAfter].trim() === '') {
+    insertAfter--;
+  }
+
+  lines.splice(insertAfter + 1, 0, ...toInsert);
+  return lines.join(newline);
+}
+
 export function buildTargetHref(rawTarget: string, entries?: VaultEntry[], currentFolder = ''): string {
   if (entries && entries.length > 0) {
     const resolved = resolveVaultTarget(rawTarget, entries, currentFolder);
