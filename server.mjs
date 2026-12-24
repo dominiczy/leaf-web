@@ -473,7 +473,7 @@ export function createLeafServer({ vault, beeper, calendar }) {
       }
 
       if (pathname === '/api/calendar' && calendar) {
-        return sendJson(res, 200, { events: await calendar.events() });
+        return sendJson(res, 200, await calendar.read());
       }
 
       if (pathname.startsWith('/api/')) {

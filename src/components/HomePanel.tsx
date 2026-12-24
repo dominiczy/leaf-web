@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import type { NoteMetadata } from '../types';
-import { buildNoteHref } from '../lib/markdown';
-import { isModifiedClick } from '../lib/vaultUtils';
 import { ago, getBeeper, messageText, useBeeperChange, type BeeperStatus, type Message, type Page } from '../lib/beeper';
 import { BeeperSetup, ChatList, SidebarMessages, type MessagesTarget, type SidebarScreen } from './messages/MessagesView';
 
 interface CalendarEvent {
   id: string;
+  calendar: string;
   title: string;
   start: string;
   end: string;
@@ -20,10 +18,7 @@ interface CalendarEvent {
 interface HomePanelProps {
   today: string;
   status: BeeperStatus | null;
-  unreadNotes: NoteMetadata[];
   onOpenMessages: (target: MessagesTarget) => void;
-  onOpenNote: (path: string) => void;
-  onOpenClippings: () => void;
 }
 
 function Section({ title, className = '', action, children }: { title: string; className?: string; action?: ReactNode; children: ReactNode }) {
@@ -38,7 +33,7 @@ function Section({ title, className = '', action, children }: { title: string; c
   );
 }
 
-export function HomePanel({ today, status, unreadNotes, onOpenMessages, onOpenNote, onOpenClippings }: HomePanelProps) {
+export function HomePanel({ today, status, onOpenMessages }: HomePanelProps) {
   const [screens, setScreens] = useState<SidebarScreen[]>([]);
   const connected = !!status?.connected;
 
@@ -67,31 +62,6 @@ export function HomePanel({ today, status, unreadNotes, onOpenMessages, onOpenNo
             <BeeperSetup status={status} />
           </Section>
         ))}
-      {unreadNotes.length > 0 && (
-        <Section
-          title="To read"
-          action={
-            <button type="button" className="btn-link" onClick={onOpenClippings}>
-              All clippings
-            </button>
-          }
-        >
-          {unreadNotes.slice(0, 5).map((n) => (
-            <a
-              key={n.path}
-              className="home-line"
-              href={buildNoteHref(n.path)}
-              onClick={(e) => {
-                if (isModifiedClick(e)) return;
-                e.preventDefault();
-                onOpenNote(n.path);
-              }}
-            >
-              {n.title}
-            </a>
-          ))}
-        </Section>
-      )}
       </div>
       {status && connected && <SidebarMessages status={status} screens={screens} onChange={setScreens} onExpand={onOpenMessages} />}
     </aside>
@@ -113,7 +83,7 @@ function Calendar({ today }: { today: string }) {
         if (!res.ok) throw new Error(data.error);
         if (!stopped) {
           setEvents(data.events);
-          setError('');
+          setError(data.errors.join(' '));
         }
       } catch (err) {
         if (!stopped) setError(err instanceof Error ? err.message : 'Google Calendar could not be read.');
@@ -151,7 +121,7 @@ function Calendar({ today }: { today: string }) {
             {list.map((e) => (
               <div key={e.id} className={'home-event' + (startOf(e) <= now && !e.allDay ? ' now' : '')}>
                 <time>{e.allDay ? 'All day' : time(e.start)}</time>
-                <a href={e.url} target="_blank" rel="noreferrer" title={e.location || undefined}>
+                <a href={e.url} target="_blank" rel="noreferrer" title={[e.calendar, e.location].filter(Boolean).join(' · ') || undefined}>
                   {e.title}
                 </a>
                 {e.needsReply && <span className="home-tag">Reply</span>}

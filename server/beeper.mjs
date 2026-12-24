@@ -20,6 +20,7 @@ export function createBeeper({
   beeperUrl: BEEPER = process.env.BEEPER_URL || 'http://localhost:23373',
   dataDir: DATA = process.env.BEEPER_DATA_DIR || path.join(os.homedir(), '.beeper-inbox'),
   days: DAYS = Number(process.env.THREAD_DAYS || 90),
+  threadWorkspace: WORKSPACE = process.env.THREAD_WORKSPACE || '',
 }) {
   const ORIGIN = 'http://localhost:' + port;
   const TOKEN_FILE = path.join(DATA, 'token.json');
@@ -100,6 +101,22 @@ export function createBeeper({
 
   const isSlack = (a) => /slack/i.test((a.bridge?.type || '') + ' ' + (a.network || '') + ' ' + a.accountID);
   const slackIDs = () => accounts.filter(isSlack).map((a) => a.accountID);
+  const accountName = (a) => a.user?.displayText?.split(' - ')[0] || a.user?.fullName || a.user?.username;
+  /** SQL that limits the thread lists to the chosen Slack workspace. */
+  const inWorkspace = (alsoChat = '') =>
+    WORKSPACE
+      ? ' AND (c.account IN (' +
+        accounts
+          .filter((a) => isSlack(a) && accountName(a)?.toLowerCase() === WORKSPACE.toLowerCase())
+          .map((a) => "'" + a.accountID.replaceAll("'", "''") + "'")
+          .join(',') +
+        ") OR c.id = '" +
+        alsoChat.replaceAll("'", "''") +
+        "')"
+      : '';
+  const loadAccounts = async () => {
+    if (!accounts.length) accounts = await beeper('/v1/accounts');
+  };
   const plain = (s = '') =>
     s
       .replace(/<br\s*\/?>|<\/(p|div|li|pre|blockquote)>/gi, ' ')
@@ -284,7 +301,7 @@ export function createBeeper({
     if (chat) {
       sql += ' AND r.chat = ?';
       args.push(chat);
-    }
+    } else sql += inWorkspace();
     if (roots) {
       sql += ' AND r.root IN (' + roots.map(() => '?').join(',') + ')';
       args.push(...roots);
@@ -316,10 +333,12 @@ export function createBeeper({
       people: people.all(t.chat, t.root),
     }));
   }
-  const threadChannels = () =>
+  const threadChannels = (chat) =>
     db
       .prepare(
-        'SELECT c.id, c.title, COUNT(DISTINCT m.root) AS threads FROM messages m JOIN chats c ON c.id = m.chat WHERE m.root IS NOT NULL AND m.hidden = 0 GROUP BY c.id ORDER BY c.title COLLATE NOCASE',
+        'SELECT c.id, c.title, COUNT(DISTINCT m.root) AS threads FROM messages m JOIN chats c ON c.id = m.chat WHERE m.root IS NOT NULL AND m.hidden = 0' +
+          inWorkspace(chat) +
+          ' GROUP BY c.id ORDER BY c.title COLLATE NOCASE',
       )
       .all();
   const unreadMine = () =>
@@ -327,6 +346,7 @@ export function createBeeper({
       .prepare(
         'SELECT COUNT(*) AS n FROM (SELECT * FROM (' +
           THREADS +
+          inWorkspace() +
           ' GROUP BY r.chat, r.root) WHERE unread > 0 AND (replied = 1 OR started = 1 OR mentioned = 1 OR rootMentioned = 1))',
       )
       .get().n;
@@ -471,7 +491,7 @@ export function createBeeper({
   const routes = {
     'GET /state': async () => {
       if (!token) return { connected: false };
-      if (!accounts.length) accounts = await beeper('/v1/accounts');
+      await loadAccounts();
       return {
         connected: true,
         sync,
@@ -483,7 +503,7 @@ export function createBeeper({
           status: a.status,
           statusText: a.statusText,
           slack: isSlack(a),
-          name: a.user?.displayText?.split(' - ')[0] || a.user?.fullName || a.user?.username,
+          name: accountName(a),
         })),
       };
     },
@@ -564,16 +584,19 @@ export function createBeeper({
       };
     },
     'GET /message': ({ query }) => beeper('/v1/chats/' + enc(query.chat) + '/messages/' + enc(query.id)),
-    'GET /threads': ({ query }) => ({
-      items: threadList({
-        filter: query.filter,
-        chat: query.chat,
-        query: query.q,
-        offset: Number(query.offset) || 0,
-      }),
-      channels: threadChannels(),
-      unreadThreads: unreadMine(),
-    }),
+    'GET /threads': async ({ query }) => {
+      await loadAccounts();
+      return {
+        items: threadList({
+          filter: query.filter,
+          chat: query.chat,
+          query: query.q,
+          offset: Number(query.offset) || 0,
+        }),
+        channels: threadChannels(query.chat),
+        unreadThreads: unreadMine(),
+      };
+    },
     'GET /thread': ({ query }) => ({
       title: q.chat.get(query.chat)?.title,
       readTo:

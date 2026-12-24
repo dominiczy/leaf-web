@@ -262,13 +262,6 @@ export function App() {
     });
   }, [allNotes, clippingsLayout.clippingsFolder]);
 
-  const unreadClippings = useMemo(
-    () =>
-      clippingsNotes
-        .filter((n) => n.tags.some(isUnreadTag))
-        .sort((a, b) => b.created.localeCompare(a.created)),
-    [clippingsNotes],
-  );
 
   const allTasks = useMemo<VaultTask[]>(() => {
     const list: VaultTask[] = [];
@@ -691,7 +684,7 @@ export function App() {
     [adapter, entries, dailyConfig, openPath, ensureDirLoaded],
   );
 
-  // Home: today's daily note beside the calendar, messages, and unread clippings
+  // Home: today's daily note beside the calendar and messages
   const openHome = useCallback(
     async (options?: {
       pushUrl?: boolean;
@@ -2323,10 +2316,7 @@ export function App() {
           <HomePanel
             today={today}
             status={beeper}
-            unreadNotes={unreadClippings}
             onOpenMessages={openMessages}
-            onOpenNote={(p) => void openPath(p)}
-            onOpenClippings={() => openClippingsHome(true)}
           />
         )}
       </div>
