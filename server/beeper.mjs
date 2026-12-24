@@ -486,7 +486,7 @@ export function createBeeper({
   const latest = (items) =>
     items
       .filter((m) => !m.isHidden && !m.isDeleted && m.type !== 'REACTION')
-      .sort((a, b) => (a.timestamp < b.timestamp ? 1 : -1))[0];
+      .sort((a, b) => b.timestamp.localeCompare(a.timestamp))[0];
 
   /** Beeper has no filter for pinned chats, so find them by reading every account's list, at most twice a minute. */
   let pins = { at: 0, ids: [] };
