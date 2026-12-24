@@ -1729,6 +1729,7 @@ export function App() {
             <>
               <a
                 href="?view=home"
+                title="Home"
                 className={`btn btn-ghost btn-sm daily-today-btn ${view === 'home' ? 'active' : ''}`}
                 onClick={(e) => {
                   if (isModifiedClick(e)) return;
@@ -1741,6 +1742,7 @@ export function App() {
               </a>
               <a
                 href="?view=messages"
+                title="Messages"
                 className={`btn btn-ghost btn-sm daily-today-btn ${view === 'messages' ? 'active' : ''}`}
                 onClick={(e) => {
                   if (isModifiedClick(e)) return;
