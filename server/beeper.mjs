@@ -556,7 +556,7 @@ export function createBeeper({
           try {
             const listed = await beeper('/v1/chats?' + params({ limit: 200, accountIDs: id }));
             for (const c of listed.items)
-              if (c.preview && !c.preview.isHidden && c.preview.type !== 'REACTION')
+              if (c.preview?.text && !c.preview.isHidden && c.preview.type !== 'REACTION')
                 byID.set(c.id, c.preview);
           } catch (e) {
             if (e.status !== 500) throw e;

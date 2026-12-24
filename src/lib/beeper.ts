@@ -226,9 +226,6 @@ export function assetUrl(url?: string, name?: string): string | undefined {
   return /^(mxc|localmxc|file):/.test(source) ? './api/beeper/asset?' + query({ url: source, name }) : undefined;
 }
 
-/** Chat previews name the kind of media but leave out the attachment. */
-const MEDIA: Record<string, string> = { IMAGE: 'Photo', VIDEO: 'Video', AUDIO: 'Audio', VOICE: 'Voice message', FILE: 'File', STICKER: 'Sticker', LOCATION: 'Location' };
-
 export function messageText(m?: Message | null): string {
   if (!m) return 'Original message unavailable';
   const doc = new DOMParser().parseFromString(toHtml(m.text), 'text/html');
@@ -237,7 +234,7 @@ export function messageText(m?: Message | null): string {
   const text = (doc.body.textContent || '').replace(/\*\*|__/g, '').replace(/\s+/g, ' ').trim();
   if (text) return text;
   const a = m.attachments?.[0];
-  if (!a) return MEDIA[m.type || ''] || 'Message';
+  if (!a) return 'Message';
   if (a.isVoiceNote) return 'Voice message';
   if (a.isSticker) return 'Sticker';
   return { img: 'Photo', video: 'Video', audio: 'Audio', unknown: a.fileName || 'File' }[a.type];
