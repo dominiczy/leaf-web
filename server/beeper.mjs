@@ -469,6 +469,8 @@ export function createBeeper({
       .filter((m) => !m.isHidden && !m.isDeleted && m.type !== 'REACTION')
       .sort((a, b) => (a.timestamp < b.timestamp ? 1 : -1))[0];
 
+  const isPublication = (c) => c.participants?.items?.some((p) => /^@wechat_gh__[0-9a-f]{12}:/.test(p.id));
+
   const routes = {
     'GET /state': async () => {
       if (!token) return { connected: false };
@@ -537,7 +539,11 @@ export function createBeeper({
             .map((r) => JSON.parse(r.json))
         : [];
       const waiting = page.items.filter(
-        (c) => c.id !== notionChat && !c.mergedIntoChatID && (!c.isMuted || c.unreadMentionsCount > 0),
+        (c) =>
+          c.id !== notionChat &&
+          !c.mergedIntoChatID &&
+          !isPublication(c) &&
+          (!c.isMuted || c.unreadMentionsCount > 0),
       );
       const chats = await Promise.all(
         waiting.slice(0, 20).map(async (c) => {
