@@ -23,6 +23,21 @@ A local-first web reader & editor for **Obsidian vaults**, **Clippings**, **Obsi
   - **Cmd/Ctrl+Click** any note, clipping, Base, wikilink, daily date, or task backlink to open it in a real new browser tab with the document title in the browser tab title.
   - `Cmd/Ctrl+K` Quick Switcher, `Cmd/Ctrl+E` Edit toggle, `Cmd/Ctrl+S` Save, auto-save in edit mode, and Paper / Light / Dark reading themes.
 
+## Home, Messages, and Calendar
+
+In Server Mode on a Mac, Leaf Web also works as a browser home page:
+
+- **Home** shows today's daily note beside your calendar, unread messages, Notion notifications, and unread clippings.
+- **Messages** is an inbox for every account connected to [Beeper Desktop](https://www.beeper.com). Its **Slack threads** tab keeps every thread, read or unread, with search and channel filters.
+
+Setup:
+
+- **Messages:** keep Beeper Desktop running with its API enabled, then click **Connect** in Leaf Web. The access token and Slack thread index are stored in `~/.beeper-inbox`, outside this repository.
+- **Calendar:** sign in with the [`gws`](https://github.com/googleworkspace/cli) command. Leaf Web reads the primary calendar.
+- **Notion:** in Notion, turn on Slack notifications under **Settings > Notifications**.
+
+Needs Node 24 or later. Settings: `THREAD_DAYS` (90), `BEEPER_URL`, `BEEPER_DATA_DIR`, `GWS_COMMAND`.
+
 ## Run Locally
 
 ```bash

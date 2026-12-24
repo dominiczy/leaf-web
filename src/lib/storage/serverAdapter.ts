@@ -12,6 +12,8 @@ export interface ServerConfig {
   mode: 'server';
   vaultName: string;
   version: string;
+  /** The server also provides messages and the calendar. */
+  dashboard?: boolean;
 }
 
 export async function probeServerConfig(): Promise<ServerConfig | null> {
