@@ -15,7 +15,7 @@ import {
   type Person,
   type SlackThread,
 } from '../../lib/beeper';
-import { Archive, ArrowLeft, CircleDot, Hash, Maximize2, MessagesSquare } from 'lucide-react';
+import { Archive, ArrowLeft, CircleDot, Hash, Maximize2, MessagesSquare, Pin } from 'lucide-react';
 import { Composer } from './Composer';
 import { Avatar, Timeline } from './Timeline';
 import '../../messages.css';
@@ -285,7 +285,7 @@ export function ChatList({ tab, status, selected, onSelect }: { tab: MessagesTab
 }
 
 export function ChatRow({ chat: c, selected, onSelect }: { chat: Chat; selected?: boolean; onSelect: () => void }) {
-  const unread = c.unreadCount > 0 || c.isMarkedUnread;
+  const unread = !c.isMuted && (c.unreadCount > 0 || c.isMarkedUnread);
   const p = c.preview;
   const other = c.participants.items.find((x) => !x.isSelf);
   const sender = p && (p.isSender ? 'You' : c.type === 'group' ? firstName(c.participants.items.find((x) => x.id === p.senderID)?.fullName || p.senderName) : '');
@@ -293,9 +293,12 @@ export function ChatRow({ chat: c, selected, onSelect }: { chat: Chat; selected?
     <button type="button" className={'msg-row' + (unread ? ' unread' : '')} aria-current={selected} onClick={onSelect}>
       <Avatar id={c.id} name={c.title} img={c.imgURL || (c.type === 'single' ? other?.imgURL : undefined)} network={c.network} />
       <span className="msg-row-title">{c.title}</span>
-      <span className="msg-row-time">{c.lastActivity && ago(c.lastActivity)}</span>
+      <span className="msg-row-time">
+        {c.isPinned && <Pin size={11} aria-label="Pinned" />}
+        {c.lastActivity && ago(c.lastActivity)}
+      </span>
       <span className="msg-row-line">{p ? [sender, messageText(p)].filter(Boolean).join(': ') : c.network}</span>
-      {unread && <span className={'msg-count' + (c.isMuted ? ' quiet' : '')}>{c.unreadCount || ''}</span>}
+      {unread && <span className="msg-count">{c.unreadCount || ''}</span>}
     </button>
   );
 }
