@@ -184,6 +184,7 @@ function Messages({ onOpen }: { onOpen: (target: MessagesTarget) => void }) {
       Mark read
     </button>
   );
+  const notion = (data?.notion || []).filter((m) => !NOTION_WELCOME.test(messageText(m)));
   const clear = data && data.chats.length === 0 && data.threads.length === 0;
 
   return (
@@ -214,12 +215,12 @@ function Messages({ onOpen }: { onOpen: (target: MessagesTarget) => void }) {
       </Section>
       {data && (
         <Section title="Notion">
-          {data.notion.length === 0 && (
+          {notion.length === 0 && (
             <p className="home-note">
               In Notion, open Settings, then Notifications, and turn on Slack notifications. They will appear here.
             </p>
           )}
-          {data.notion.slice(0, 5).map((m) => {
+          {notion.slice(0, 5).map((m) => {
             const link = notionLink(m);
             const text = messageText(m).replace('Slack message contains unsupported elements.', '').trim();
             return link ? (
@@ -237,6 +238,8 @@ function Messages({ onOpen }: { onOpen: (target: MessagesTarget) => void }) {
     </>
   );
 }
+
+const NOTION_WELCOME = /Slack integration allows you|workspace was successfully connected/;
 
 function notionLink(m: Message): string | null {
   const doc = new DOMParser().parseFromString(m.text || '', 'text/html');
