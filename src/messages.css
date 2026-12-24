@@ -24,10 +24,9 @@
 .msg-row .msg-face { grid-row: span 2; }
 .msg-row-title, .msg-row-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .msg-row-line { color: var(--text-secondary); font-size: 13px; }
-.msg-row-time { color: var(--text-muted); font-size: 12px; justify-self: end; }
+.msg-row-time { display: inline-flex; align-items: center; gap: 4px; color: var(--text-muted); font-size: 12px; justify-self: end; }
 .msg-row.unread .msg-row-title { font-weight: 650; }
 .msg-count { justify-self: end; background: var(--accent); color: var(--bg-surface); border-radius: 9px; min-width: 18px; padding: 0 5px; font-size: 11px; font-weight: 700; line-height: 18px; height: 18px; text-align: center; }
-.msg-count.quiet { background: var(--border); color: var(--text-secondary); }
 .msg-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; display: inline-block; }
 .msg-thread { display: grid; gap: 2px; padding: 10px 12px; }
 .msg-thread-top { display: flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: 12px; }

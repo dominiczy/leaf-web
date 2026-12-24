@@ -486,7 +486,35 @@ export function createBeeper({
   const latest = (items) =>
     items
       .filter((m) => !m.isHidden && !m.isDeleted && m.type !== 'REACTION')
-      .sort((a, b) => (a.timestamp < b.timestamp ? 1 : -1))[0];
+      .sort((a, b) => b.timestamp.localeCompare(a.timestamp))[0];
+
+  /** Beeper has no filter for pinned chats, so find them by reading every account's list, at most twice a minute. */
+  let pins = { at: 0, ids: [] };
+  async function pinnedChats(accountIDs) {
+    if (Date.now() - pins.at > 30000) {
+      await loadAccounts();
+      const ids = accounts.map(async ({ accountID }) => {
+        const found = [];
+        let cursor;
+        do {
+          const page = await beeper(
+            '/v1/chats?' + params({ limit: 200, accountIDs: accountID, cursor, direction: cursor && 'before' }),
+          ).catch((e) => {
+            if (e.status === 500) return { items: [] };
+            throw e;
+          });
+          for (const c of page.items) if (c.isPinned) found.push(c.id);
+          cursor = page.hasMore && page.oldestCursor !== cursor ? page.oldestCursor : null;
+        } while (cursor);
+        return found;
+      });
+      pins = { at: Date.now(), ids: (await Promise.all(ids)).flat() };
+    }
+    const chats = await Promise.all(pins.ids.map((id) => beeper('/v1/chats/' + enc(id)).catch(() => null)));
+    return chats
+      .filter((c) => c?.isPinned && !c.isArchived && (!accountIDs || accountIDs.includes(c.accountID)))
+      .sort((a, b) => (b.lastActivity || '').localeCompare(a.lastActivity || ''));
+  }
 
   const routes = {
     'GET /state': async () => {
@@ -517,6 +545,10 @@ export function createBeeper({
       };
       if (text) return beeper('/v1/chats/search?' + params({ ...search, query: text }));
       const page = await beeper('/v1/chats/search?' + params({ ...search, inbox: inbox || 'primary' }));
+      if (!inbox) {
+        page.items = page.items.filter((c) => !c.isPinned);
+        if (!cursor) page.items.unshift(...(await pinnedChats(search.accountIDs)));
+      }
       if (cursor) return page;
       const byID = new Map();
       await Promise.all(
@@ -524,7 +556,7 @@ export function createBeeper({
           try {
             const listed = await beeper('/v1/chats?' + params({ limit: 200, accountIDs: id }));
             for (const c of listed.items)
-              if (c.preview && !c.preview.isHidden && c.preview.type !== 'REACTION')
+              if (c.preview?.text && !c.preview.isHidden && c.preview.type !== 'REACTION')
                 byID.set(c.id, c.preview);
           } catch (e) {
             if (e.status !== 500) throw e;
