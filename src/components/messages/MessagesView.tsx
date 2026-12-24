@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ago,
   BeeperError,
@@ -15,6 +15,7 @@ import {
   type Person,
   type SlackThread,
 } from '../../lib/beeper';
+import { Archive, ArrowLeft, CircleDot, Hash, Maximize2, MessagesSquare } from 'lucide-react';
 import { Composer } from './Composer';
 import { Avatar, Timeline } from './Timeline';
 import '../../messages.css';
@@ -127,6 +128,82 @@ export function MessagesView({ status, live, target, onNavigate }: MessagesViewP
         </>
       )}
     </div>
+  );
+}
+
+/** One screen in the Home sidebar. A screen without a chat is the Slack thread list. */
+export interface SidebarScreen {
+  chat?: string;
+  thread?: string;
+  focus?: string;
+  channel?: string;
+}
+
+/** Chats and threads opened from the Home sidebar, stacked like screens on a phone. */
+export function SidebarMessages({ status, screens, onChange, onExpand }: { status: BeeperStatus; screens: SidebarScreen[]; onChange: (screens: SidebarScreen[]) => void; onExpand: (target: MessagesTarget) => void }) {
+  const slackAccounts = useMemo(() => new Set(status.accounts.filter((a) => a.slack).map((a) => a.id)), [status.accounts]);
+  const back = () => onChange(screens.slice(0, -1));
+  const open = (screen: SidebarScreen) => onChange([...screens, screen]);
+  const fromChannel = !!screens[screens.length - 2]?.chat;
+
+  return screens.map((s, i) => {
+    const top = i === screens.length - 1;
+    if (!s.chat)
+      return (
+        <div key={i} className="msg-pane home-screen" hidden={!top}>
+          <header className="msg-head">
+            <IconButton label="Back" onClick={back}>
+              <ArrowLeft size={17} />
+            </IconButton>
+            <div>
+              <h2>Slack threads</h2>
+            </div>
+            <IconButton label="Open full screen" onClick={() => onExpand({ tab: 'threads' })}>
+              <Maximize2 size={15} />
+            </IconButton>
+          </header>
+          <ThreadList
+            status={status}
+            channel={s.channel || ''}
+            onChannel={(channel) => onChange(screens.map((x, n) => (n === i ? { channel } : x)))}
+            onSelect={(t) => open({ chat: t.chat, thread: t.root })}
+          />
+        </div>
+      );
+    if (!top) return null;
+    const { chat, thread, focus } = s;
+    return (
+      <div key={i + chat + (thread || '')} className="home-screen">
+        {thread ? (
+          <ThreadPane
+            chat={chat}
+            root={thread}
+            onClose={back}
+            onViewInChannel={fromChannel ? undefined : () => open({ chat, focus: thread })}
+            onExpand={() => onExpand(fromChannel ? { tab: 'inbox', chat, thread } : { tab: 'threads', chat, thread })}
+          />
+        ) : (
+          <ChatPane
+            chat={chat}
+            archived={false}
+            slackAccounts={slackAccounts}
+            focus={focus}
+            onOpenThread={(root) => onChange([...screens.slice(0, -1), { chat, focus: root }, { chat, thread: root }])}
+            onThreadList={() => open({ channel: chat })}
+            onClose={back}
+            onExpand={() => onExpand({ tab: 'inbox', chat, focus })}
+          />
+        )}
+      </div>
+    );
+  });
+}
+
+function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" className="btn btn-ghost btn-sm msg-icon" title={label} aria-label={label} onClick={onClick}>
+      {children}
+    </button>
   );
 }
 
@@ -370,9 +447,11 @@ interface ChatPaneProps {
   onOpenThread: (root: string) => void;
   onThreadList: () => void;
   onClose: () => void;
+  /** Set in the Home sidebar, where the header uses icons to fit. */
+  onExpand?: () => void;
 }
 
-function ChatPane({ chat: id, archived, slackAccounts, openThread, focus, onOpenThread, onThreadList, onClose }: ChatPaneProps) {
+function ChatPane({ chat: id, archived, slackAccounts, openThread, focus, onOpenThread, onThreadList, onClose, onExpand }: ChatPaneProps) {
   const { chat, people, error: chatError } = useChat(id);
   const [messages, setMessages] = useState<Message[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -416,33 +495,55 @@ function ChatPane({ chat: id, archived, slackAccounts, openThread, focus, onOpen
     }
   };
 
+  const archive = async () => {
+    if (await attempt(postBeeper('chat/archive', { chat: id, archived: !archived }))) onClose();
+  };
+
   return (
     <div className="msg-pane msg-first">
       <header className="msg-head">
-        <button type="button" className="btn btn-ghost btn-sm msg-back" onClick={onClose}>
-          Back
-        </button>
+        {onExpand ? (
+          <IconButton label="Back" onClick={onClose}>
+            <ArrowLeft size={17} />
+          </IconButton>
+        ) : (
+          <button type="button" className="btn btn-ghost btn-sm msg-back" onClick={onClose}>
+            Back
+          </button>
+        )}
         <div>
           <h2>{chat?.title || 'Loading…'}</h2>
           {chat && <small>{chat.network + (chat.type === 'group' ? ' · ' + plural(chat.participants.total, 'member') : '')}</small>}
         </div>
-        {slack && (
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onThreadList}>
-            Threads
-          </button>
+        {onExpand ? (
+          <>
+            {slack && (
+              <IconButton label="Threads" onClick={onThreadList}>
+                <MessagesSquare size={16} />
+              </IconButton>
+            )}
+            <IconButton label="Archive" onClick={() => void archive()}>
+              <Archive size={16} />
+            </IconButton>
+            <IconButton label="Open full screen" onClick={onExpand}>
+              <Maximize2 size={15} />
+            </IconButton>
+          </>
+        ) : (
+          <>
+            {slack && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onThreadList}>
+                Threads
+              </button>
+            )}
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void archive()}>
+              {archived ? 'Unarchive' : 'Archive'}
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void attempt(postBeeper('focus', { chat: id }))}>
+              Open in Beeper
+            </button>
+          </>
         )}
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          onClick={async () => {
-            if (await attempt(postBeeper('chat/archive', { chat: id, archived: !archived }))) onClose();
-          }}
-        >
-          {archived ? 'Unarchive' : 'Archive'}
-        </button>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => void attempt(postBeeper('focus', { chat: id }))}>
-          Open in Beeper
-        </button>
       </header>
       {(error || chatError) && <div className="msg-failed msg-pad">{error || chatError}</div>}
       <Timeline
@@ -481,7 +582,7 @@ function ChatPane({ chat: id, archived, slackAccounts, openThread, focus, onOpen
   );
 }
 
-function ThreadPane({ chat: id, root, side, onClose, onViewInChannel }: { chat: string; root: string; side?: boolean; onClose: () => void; onViewInChannel?: () => void }) {
+function ThreadPane({ chat: id, root, side, onClose, onViewInChannel, onExpand }: { chat: string; root: string; side?: boolean; onClose: () => void; onViewInChannel?: () => void; onExpand?: () => void }) {
   const { chat, people, error: chatError } = useChat(id);
   const [messages, setMessages] = useState<Message[]>([]);
   const [readTo, setReadTo] = useState<string | null>(null);
@@ -517,30 +618,52 @@ function ThreadPane({ chat: id, root, side, onClose, onViewInChannel }: { chat: 
     return () => window.removeEventListener('focus', refresh);
   }, [refresh]);
 
+  const markUnread = async () => {
+    if (await attempt(postBeeper('thread/read', { chat: id, root, unread: true }))) onClose();
+  };
+
   return (
     <aside className={'msg-pane' + (side ? ' msg-second' : '')} aria-label="Thread">
       <header className="msg-head">
-        <button type="button" className="btn btn-ghost btn-sm msg-back" onClick={onClose}>
-          Back
-        </button>
+        {onExpand ? (
+          <IconButton label="Back" onClick={onClose}>
+            <ArrowLeft size={17} />
+          </IconButton>
+        ) : (
+          <button type="button" className="btn btn-ghost btn-sm msg-back" onClick={onClose}>
+            Back
+          </button>
+        )}
         <div>
           <h2>Thread</h2>
           <small>{chat?.title}</small>
         </div>
-        {onViewInChannel && (
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onViewInChannel}>
-            View in channel
-          </button>
+        {onExpand ? (
+          <>
+            {onViewInChannel && (
+              <IconButton label="View in channel" onClick={onViewInChannel}>
+                <Hash size={16} />
+              </IconButton>
+            )}
+            <IconButton label="Mark unread" onClick={() => void markUnread()}>
+              <CircleDot size={16} />
+            </IconButton>
+            <IconButton label="Open full screen" onClick={onExpand}>
+              <Maximize2 size={15} />
+            </IconButton>
+          </>
+        ) : (
+          <>
+            {onViewInChannel && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onViewInChannel}>
+                View in channel
+              </button>
+            )}
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void markUnread()}>
+              Mark unread
+            </button>
+          </>
         )}
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          onClick={async () => {
-            if (await attempt(postBeeper('thread/read', { chat: id, root, unread: true }))) onClose();
-          }}
-        >
-          Mark unread
-        </button>
         {side && (
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
             Close

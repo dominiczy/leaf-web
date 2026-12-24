@@ -125,7 +125,15 @@
 .msg-setup p { margin: 0 0 14px; color: var(--text-secondary); }
 .msg-setup .btn { text-decoration: none; }
 
-.home-panel { display: flex; flex-direction: column; width: 400px; flex-shrink: 0; overflow-y: auto; border-left: 1px solid var(--border); background: var(--bg-sidebar); padding: 6px 0 24px; font-size: 14px; line-height: 1.45; }
+.home-panel { position: relative; width: 400px; flex-shrink: 0; border-left: 1px solid var(--border); background: var(--bg-sidebar); font-size: 14px; line-height: 1.45; }
+.home-sections { display: flex; flex-direction: column; height: 100%; overflow-y: auto; padding: 6px 0 24px; }
+.home-sections.covered { visibility: hidden; }
+.home-screen { position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0; background: var(--bg-app); }
+.home-screen[hidden] { display: flex; visibility: hidden; }
+.home-screen > .msg-pane { flex: 1; }
+.home-screen .msg-head { padding: 8px; }
+.home-screen .msg-head > div { margin: 0 6px; }
+.msg-icon { padding: 7px; }
 .home-section { flex: none; padding: 12px 0; border-bottom: 1px solid var(--border); }
 .home-section:last-child { border-bottom: 0; }
 .home-section > header { display: flex; align-items: baseline; justify-content: space-between; padding: 0 16px 6px; }

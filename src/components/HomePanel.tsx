@@ -3,7 +3,7 @@ import type { NoteMetadata } from '../types';
 import { buildNoteHref } from '../lib/markdown';
 import { isModifiedClick } from '../lib/vaultUtils';
 import { ago, getBeeper, messageText, useBeeperChange, type BeeperStatus, type Message, type Page } from '../lib/beeper';
-import { BeeperSetup, ChatList, type MessagesTarget } from './messages/MessagesView';
+import { BeeperSetup, ChatList, SidebarMessages, type MessagesTarget, type SidebarScreen } from './messages/MessagesView';
 
 interface CalendarEvent {
   id: string;
@@ -39,8 +39,12 @@ function Section({ title, className = '', action, children }: { title: string; c
 }
 
 export function HomePanel({ today, status, unreadNotes, onOpenMessages, onOpenNote, onOpenClippings }: HomePanelProps) {
+  const [screens, setScreens] = useState<SidebarScreen[]>([]);
+  const connected = !!status?.connected;
+
   return (
     <aside className="home-panel" aria-label="Today at a glance">
+      <div className={'home-sections' + (connected && screens.length ? ' covered' : '')}>
       <Calendar today={today} />
       {status &&
         (status.connected ? (
@@ -49,14 +53,14 @@ export function HomePanel({ today, status, unreadNotes, onOpenMessages, onOpenNo
               title="Messages"
               className="home-messages"
               action={
-                <button type="button" className="btn-link" onClick={() => onOpenMessages({ tab: 'threads' })}>
+                <button type="button" className="btn-link" onClick={() => setScreens([{}])}>
                   {status.unreadThreads ? 'Slack threads (' + status.unreadThreads + ')' : 'Slack threads'}
                 </button>
               }
             >
-              <ChatList tab="inbox" status={status} onSelect={(c) => onOpenMessages({ tab: 'inbox', chat: c.id })} />
+              <ChatList tab="inbox" status={status} onSelect={(c) => setScreens([{ chat: c.id }])} />
             </Section>
-            <Notion onOpen={onOpenMessages} />
+            <Notion onOpen={(chat) => setScreens([{ chat }])} />
           </>
         ) : (
           <Section title="Messages">
@@ -88,6 +92,8 @@ export function HomePanel({ today, status, unreadNotes, onOpenMessages, onOpenNo
           ))}
         </Section>
       )}
+      </div>
+      {status && connected && <SidebarMessages status={status} screens={screens} onChange={setScreens} onExpand={onOpenMessages} />}
     </aside>
   );
 }
@@ -162,7 +168,7 @@ function Calendar({ today }: { today: string }) {
   );
 }
 
-function Notion({ onOpen }: { onOpen: (target: MessagesTarget) => void }) {
+function Notion({ onOpen }: { onOpen: (chat: string) => void }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const load = useCallback(async () => {
     try {
@@ -186,7 +192,7 @@ function Notion({ onOpen }: { onOpen: (target: MessagesTarget) => void }) {
             {text} <time>{ago(m.timestamp)}</time>
           </a>
         ) : (
-          <button key={m.id} type="button" className="home-line" onClick={() => onOpen({ tab: 'inbox', chat: m.chatID })}>
+          <button key={m.id} type="button" className="home-line" onClick={() => onOpen(m.chatID)}>
             {text} <time>{ago(m.timestamp)}</time>
           </button>
         );
