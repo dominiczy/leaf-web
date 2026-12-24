@@ -175,4 +175,5 @@
   .workspace-body.home .main-pane { order: 2; min-height: 70vh; flex-shrink: 0; }
   .home-panel { width: 100%; overflow: visible; border-left: 0; flex-shrink: 0; }
   .home-view .quick-capture-card, .home-view .quick-capture-pill { right: 18px; }
+  .home-view:has(.home-screen) .quick-capture-card, .home-view:has(.home-screen) .quick-capture-pill { display: none; }
 }
