@@ -404,7 +404,7 @@ async function readJsonBody(req) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
-export function createLeafServer({ vault }) {
+export function createLeafServer({ vault, beeper, calendar }) {
   const vaultName = vault ? path.basename(vault) : '';
   const metadataCache = new Map();
 
@@ -464,7 +464,16 @@ export function createLeafServer({ vault }) {
           mode: vault ? 'server' : 'browser',
           vaultName,
           version: PKG_VERSION,
+          dashboard: Boolean(vault && beeper),
         });
+      }
+
+      if (pathname.startsWith('/api/beeper/') && beeper) {
+        return await beeper.handle(req, res, url);
+      }
+
+      if (pathname === '/api/calendar' && calendar) {
+        return sendJson(res, 200, await calendar.read());
       }
 
       if (pathname.startsWith('/api/')) {
@@ -624,7 +633,17 @@ export function createLeafServer({ vault }) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { vault, port, host } = parseArgs(process.argv.slice(2));
-  const server = createLeafServer({ vault });
+  let beeper;
+  let calendar;
+  if (vault) {
+    const [{ createBeeper }, { createCalendar }] = await Promise.all([
+      import('./server/beeper.mjs'),
+      import('./server/calendar.mjs'),
+    ]);
+    beeper = createBeeper({ port });
+    calendar = createCalendar();
+  }
+  const server = createLeafServer({ vault, beeper, calendar });
   server.listen(port, host, () => {
     console.log(`Leaf Web running at http://${host}:${port}`);
     if (vault) {

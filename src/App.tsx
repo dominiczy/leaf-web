@@ -10,7 +10,9 @@ import {
   FolderTree,
   Home,
   List,
+  LayoutDashboard,
   Menu,
+  MessageSquare,
   Moon,
   MoreHorizontal,
   RefreshCw,
@@ -40,6 +42,8 @@ import {
   parseMarkdownNote,
   patchFrontmatter,
 } from './lib/frontmatter';
+import { query, useBeeper } from './lib/beeper';
+import { useTodayDate } from './lib/useTodayDate';
 import { extractBaseFolders, parseBaseFile } from './lib/bases';
 import { appendLineToSection, buildNoteHref } from './lib/markdown';
 import {
@@ -68,6 +72,8 @@ import { ClippingsHome } from './components/ClippingsHome';
 import { ClippingsPane } from './components/ClippingsPane';
 import { buildDailyDatePath, DailyCalendar } from './components/DailyCalendar';
 import { FileTreePane } from './components/FileTreePane';
+import { HomePanel } from './components/HomePanel';
+import { MessagesView, type MessagesTab, type MessagesTarget } from './components/messages/MessagesView';
 import { NoteReader, type EditorMode } from './components/NoteReader';
 import { ProgressRing } from './components/ProgressRing';
 import { PropertiesModal } from './components/PropertiesModal';
@@ -96,7 +102,24 @@ function parseUrlIntent(): {
   };
 }
 
+function parseMessagesTarget(): MessagesTarget {
+  const params = new URLSearchParams(window.location.search);
+  const tab = params.get('tab');
+  return {
+    tab: (tab === 'threads' || tab === 'archive' ? tab : 'inbox') as MessagesTab,
+    chat: params.get('chat') || undefined,
+    thread: params.get('thread') || undefined,
+  };
+}
+
+const urlView = () => new URLSearchParams(window.location.search).get('view');
+
 export function App() {
+  const [view, setView] = useState<'doc' | 'home' | 'messages'>('doc');
+  const [messagesTarget, setMessagesTarget] = useState<MessagesTarget>(parseMessagesTarget);
+  const [hasDashboard, setHasDashboard] = useState(false);
+  const { status: beeper, live: beeperLive } = useBeeper(hasDashboard);
+  const today = useTodayDate();
   const [adapter, setAdapter] = useState<VaultAdapter | null>(null);
   const [savedHandle, setSavedHandle] = useState<FileSystemDirectoryHandle | null>(null);
   const [showVaultPicker, setShowVaultPicker] = useState(false);
@@ -203,6 +226,10 @@ export function App() {
 
   // Update browser tab title dynamically to match the currently open document (or Clippings Home)!
   useEffect(() => {
+    if (view !== 'doc') {
+      document.title = view === 'home' ? 'Home — Leaf Web' : 'Messages — Leaf Web';
+      return;
+    }
     if (!activePath) {
       document.title = adapter ? 'Clippings — Leaf Web' : 'Leaf Web';
       return;
@@ -221,7 +248,7 @@ export function App() {
       return;
     }
     document.title = `${fileName} — Leaf Web`;
-  }, [activePath, activeContent, notesByPath, adapter]);
+  }, [view, activePath, activeContent, notesByPath, adapter]);
 
   const clippingsLayout = useMemo(() => detectClippingsLayout(entries), [entries]);
   const allNotes = useMemo(() => Array.from(notesByPath.values()), [notesByPath]);
@@ -234,6 +261,7 @@ export function App() {
       return nf === folder || nf.startsWith(`${folder}/`);
     });
   }, [allNotes, clippingsLayout.clippingsFolder]);
+
 
   const allTasks = useMemo<VaultTask[]>(() => {
     const list: VaultTask[] = [];
@@ -448,6 +476,7 @@ export function App() {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
+    setView('doc');
     setActivePath(null);
     setActiveHeading(null);
     setActiveLine(null);
@@ -470,10 +499,12 @@ export function App() {
         line?: number | null;
         pushUrl?: boolean;
         vaultAdapter?: VaultAdapter;
+        onHome?: boolean;
       },
     ) => {
       const activeAdapter = options?.vaultAdapter ?? adapter;
       if (!activeAdapter) return;
+      setView(options?.onHome ? 'home' : 'doc');
 
       if (saveTimerRef.current) {
         window.clearTimeout(saveTimerRef.current);
@@ -584,6 +615,7 @@ export function App() {
         vaultAdapter?: VaultAdapter;
         vaultEntries?: VaultEntry[];
         config?: DailyNotesConfig;
+        onHome?: boolean;
       },
     ) => {
       const activeAdapter = override?.vaultAdapter ?? adapter;
@@ -601,6 +633,8 @@ export function App() {
         await openPath(targetPath, {
           heading: override?.heading ?? null,
           vaultAdapter: activeAdapter,
+          onHome: override?.onHome,
+          pushUrl: !override?.onHome,
         });
         return;
       } catch {
@@ -640,6 +674,8 @@ export function App() {
         await openPath(targetPath, {
           heading: override?.heading ?? null,
           vaultAdapter: activeAdapter,
+          onHome: override?.onHome,
+          pushUrl: !override?.onHome,
         });
       } catch (err) {
         setDocError(err instanceof Error ? err.message : 'Could not create daily note.');
@@ -647,6 +683,47 @@ export function App() {
     },
     [adapter, entries, dailyConfig, openPath, ensureDirLoaded],
   );
+
+  // Home: today's daily note beside the calendar and messages
+  const openHome = useCallback(
+    async (options?: {
+      pushUrl?: boolean;
+      vaultAdapter?: VaultAdapter;
+      vaultEntries?: VaultEntry[];
+      config?: DailyNotesConfig;
+    }) => {
+      const activeAdapter = options?.vaultAdapter ?? adapter;
+      if (!activeAdapter) return;
+      setView('home');
+      if (options?.pushUrl !== false && urlView() !== 'home') {
+        window.history.pushState({ view: 'home' }, '', '?view=home');
+      }
+      const path = buildDailyDatePath(
+        formatLocalDate(new Date()),
+        options?.vaultEntries ?? entries,
+        options?.config ?? dailyConfig,
+      );
+      if (path === activePath && !options?.vaultAdapter) return;
+      try {
+        await activeAdapter.readFile(path);
+        await openPath(path, { pushUrl: false, vaultAdapter: activeAdapter, onHome: true });
+      } catch {
+        setActivePath(null);
+        setDocError(null);
+      }
+    },
+    [activePath, adapter, entries, dailyConfig, openPath],
+  );
+
+  const openMessages = useCallback((target: MessagesTarget, pushUrl = true) => {
+    setView('messages');
+    setMessagesTarget(target);
+    if (pushUrl) {
+      const { tab, chat, thread } = target;
+      const next = '?' + query({ view: 'messages', tab: tab !== 'inbox' && tab, chat, thread });
+      if (window.location.search !== next) window.history.pushState({ view: 'messages' }, '', next);
+    }
+  }, []);
 
   // Immediately append a quick-captured note/task into today's `## Open loops` section
   const handleQuickCaptureToOpenLoops = useCallback(
@@ -822,6 +899,18 @@ export function App() {
   );
 
   // Activate vault: Browsidian-instant root load in Browser Mode; full fast index in Server/Demo Mode
+  const openHomeRef = useRef(openHome);
+  openHomeRef.current = openHome;
+  const hasDashboardRef = useRef(false);
+
+  // Move Home to the new daily note at midnight
+  const shownDay = useRef(today);
+  useEffect(() => {
+    if (shownDay.current === today) return;
+    shownDay.current = today;
+    if (view === 'home') void openHomeRef.current({ pushUrl: false });
+  }, [today, view]);
+
   const activateVault = useCallback(
     async (nextAdapter: VaultAdapter) => {
       indexAbortRef.current?.abort();
@@ -895,6 +984,16 @@ export function App() {
               vaultAdapter: nextAdapter,
             });
           }
+        } else if (hasDashboardRef.current && urlView() === 'messages') {
+          setView('messages');
+          setActivePath(null);
+        } else if (hasDashboardRef.current && urlView() !== 'clippings') {
+          void openHomeRef.current({
+            pushUrl: false,
+            vaultAdapter: nextAdapter,
+            vaultEntries: initialEntries,
+            config: dailyCfg,
+          });
         } else {
           setActivePath(null);
         }
@@ -973,6 +1072,8 @@ export function App() {
       // 1. Check Server Mode
       const serverCfg = await probeServerConfig();
       if (serverCfg) {
+        hasDashboardRef.current = !!serverCfg.dashboard;
+        setHasDashboard(!!serverCfg.dashboard);
         await activateVaultRef.current(new ServerAdapter(serverCfg));
         setBooting(false);
         return;
@@ -1016,13 +1117,17 @@ export function App() {
         void openPath(intent.note, { heading: intent.heading, line: intent.line, pushUrl: false });
       } else if (intent.daily) {
         void openDailyDate(intent.daily);
+      } else if (hasDashboard && urlView() === 'messages') {
+        openMessages(parseMessagesTarget(), false);
+      } else if (hasDashboard && urlView() !== 'clippings') {
+        void openHome({ pushUrl: false });
       } else {
         openClippingsHome(false);
       }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [adapter, openPath, openDailyDate, openClippingsHome]);
+  }, [adapter, hasDashboard, openPath, openDailyDate, openHome, openMessages, openClippingsHome]);
 
   // Keep fresh refs for lightweight external-edit polling (Obsidian / scripts / sync)
   const activePathRef = useRef(activePath);
@@ -1576,7 +1681,7 @@ export function App() {
   })();
 
   return (
-    <div className={`app-shell ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
+    <div className={`app-shell ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'} ${view}-view`}>
       {/* Global Top Navigation Bar */}
       <header className="topbar">
         <div className="topbar-left">
@@ -1590,9 +1695,38 @@ export function App() {
             <Menu size={16} />
           </button>
 
+          {hasDashboard && (
+            <>
+              <a
+                href="?view=home"
+                className={`btn btn-ghost btn-sm daily-today-btn ${view === 'home' ? 'active' : ''}`}
+                onClick={(e) => {
+                  if (isModifiedClick(e)) return;
+                  e.preventDefault();
+                  void openHome();
+                }}
+              >
+                <LayoutDashboard size={14} />
+                <span>Home</span>
+              </a>
+              <a
+                href="?view=messages"
+                className={`btn btn-ghost btn-sm daily-today-btn ${view === 'messages' ? 'active' : ''}`}
+                onClick={(e) => {
+                  if (isModifiedClick(e)) return;
+                  e.preventDefault();
+                  openMessages({ tab: 'inbox' });
+                }}
+              >
+                <MessageSquare size={14} />
+                <span>Messages</span>
+              </a>
+            </>
+          )}
+
           <a
             href="?view=clippings"
-            className={`btn btn-ghost btn-sm daily-today-btn ${!activePath ? 'active' : ''}`}
+            className={`btn btn-ghost btn-sm daily-today-btn ${view === 'doc' && !activePath ? 'active' : ''}`}
             title="Clippings Home (Cmd/Ctrl+click for new tab)"
             onClick={(e) => {
               if (isModifiedClick(e)) return;
@@ -1624,7 +1758,7 @@ export function App() {
           <DailyCalendar
             entries={entries}
             dailyConfig={dailyConfig}
-            activePath={activePath}
+            activePath={view === 'doc' ? activePath : null}
             onOpenCalendar={(folder) => void ensureDirLoaded(folder)}
             onOpenDailyDate={(d) => void openDailyDate(d)}
             onOpenPath={(p) => void openPath(p)}
@@ -1867,7 +2001,7 @@ export function App() {
       </header>
 
       {/* Main Split Workspace */}
-      <div className="workspace-body">
+      <div className={`workspace-body ${view === 'home' ? 'home' : ''}`}>
         {sidebarOpen && (
           <aside className="sidebar">
             {/* Sidebar Mode Tabs: Clippings | Files | Bases | Recent */}
@@ -2031,7 +2165,10 @@ export function App() {
         )}
 
         {/* Primary Content Pane */}
-        <main className="main-pane">
+        {view === 'messages' && beeper && (
+          <MessagesView status={beeper} live={beeperLive} target={messagesTarget} onNavigate={openMessages} />
+        )}
+        <main className="main-pane" hidden={view === 'messages'}>
           {docError && (
             <div className="alert-error banner">
               <span>{docError}</span>
@@ -2046,7 +2183,18 @@ export function App() {
             </div>
           )}
 
-          {!activePath ? (
+          {view === 'home' && !activePath ? (
+            <div className="home-start">
+              <p>No note for today yet.</p>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void openDailyDate('today', { onHome: true })}
+              >
+                Start today's note
+              </button>
+            </div>
+          ) : !activePath ? (
             <ClippingsHome
               clippingsNotes={clippingsNotes}
               clippingsBaseSource={clippingsBaseSource}
@@ -2163,6 +2311,14 @@ export function App() {
             </div>
           )}
         </main>
+
+        {view === 'home' && (
+          <HomePanel
+            today={today}
+            status={beeper}
+            onOpenMessages={openMessages}
+          />
+        )}
       </div>
 
       {/* Properties Editor Modal */}
