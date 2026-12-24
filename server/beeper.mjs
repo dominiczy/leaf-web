@@ -300,7 +300,6 @@ export function createBeeper({
     let outer = 'SELECT * FROM (' + sql + ')';
     if (filter === 'unread') outer += ' WHERE unread > 0';
     if (filter === 'mine') outer += ' WHERE ' + mine;
-    if (filter === 'attention') outer += ' WHERE unread > 0 AND ' + mine;
     outer += ' ORDER BY latest DESC LIMIT ? OFFSET ?';
     const rows = db.prepare(outer).all(...args, limit, offset);
     const last = db.prepare(
@@ -469,8 +468,6 @@ export function createBeeper({
       .filter((m) => !m.isHidden && !m.isDeleted && m.type !== 'REACTION')
       .sort((a, b) => (a.timestamp < b.timestamp ? 1 : -1))[0];
 
-  const isPublication = (c) => c.participants?.items?.some((p) => /^@wechat_gh__[0-9a-f]{12}:/.test(p.id));
-
   const routes = {
     'GET /state': async () => {
       if (!token) return { connected: false };
@@ -525,40 +522,14 @@ export function createBeeper({
         ),
       };
     },
-    'GET /attention': async () => {
-      const page = await beeper(
-        '/v1/chats/search?' + params({ inbox: 'primary', unreadOnly: true, limit: 100 }),
-      );
-      const notionChat = db
-        .prepare("SELECT id FROM chats WHERE title LIKE 'Notion%' ORDER BY newest DESC LIMIT 1")
-        .get()?.id;
-      const notion = notionChat
-        ? db
-            .prepare('SELECT json FROM messages WHERE chat = ? AND hidden = 0 ORDER BY ts DESC LIMIT 8')
-            .all(notionChat)
-            .map((r) => JSON.parse(r.json))
-        : [];
-      const waiting = page.items.filter(
-        (c) =>
-          c.id !== notionChat &&
-          !c.mergedIntoChatID &&
-          !isPublication(c) &&
-          (!c.isMuted || c.unreadMentionsCount > 0),
-      );
-      const chats = await Promise.all(
-        waiting.slice(0, 20).map(async (c) => {
-          const recent = await beeper('/v1/chats/' + enc(c.id) + '/messages').catch(() => ({ items: [] }));
-          return { ...c, preview: latest(recent.items) };
-        }),
-      );
-      return {
-        chats,
-        more: Math.max(0, waiting.length - chats.length),
-        threads: threadList({ filter: 'attention', limit: 20 }),
-        notionChat: notionChat || null,
-        notion,
-      };
-    },
+    'GET /notion': () => ({
+      items: db
+        .prepare(
+          "SELECT json FROM messages WHERE hidden = 0 AND chat = (SELECT id FROM chats WHERE title LIKE 'Notion%' ORDER BY newest DESC LIMIT 1) ORDER BY ts DESC LIMIT 8",
+        )
+        .all()
+        .map((r) => JSON.parse(r.json)),
+    }),
     'GET /chat': ({ query }) => beeper('/v1/chats/' + enc(query.id) + '?maxParticipantCount=500'),
     'GET /messages': async ({ query }) => {
       const { chat, cursor, slack } = query;

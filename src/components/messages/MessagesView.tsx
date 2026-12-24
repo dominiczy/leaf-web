@@ -130,23 +130,32 @@ export function MessagesView({ status, live, target, onNavigate }: MessagesViewP
   );
 }
 
-function ChatList({ tab, status, selected, onSelect }: { tab: MessagesTab; status: BeeperStatus; selected?: string; onSelect: (c: Chat) => void }) {
+export function ChatList({ tab, status, selected, onSelect }: { tab: MessagesTab; status: BeeperStatus; selected?: string; onSelect: (c: Chat) => void }) {
   const [text, setText] = useState('');
   const [account, setAccount] = useState('');
   const [chats, setChats] = useState<Chat[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [error, setError] = useState('');
   const seq = useRef(0);
+  const expanded = useRef(false);
+  const loadingOlder = useRef(false);
 
   const load = useCallback(
-    async (after?: string | null) => {
+    async (after?: string | null, keepOlder = false) => {
       const id = ++seq.current;
+      expanded.current = !!after || keepOlder;
       try {
         const page = await getBeeper<Page<Chat>>('chats', { q: text, account, cursor: after, inbox: tab === 'archive' && 'archive' });
         if (id !== seq.current) return;
         const items = page.items.filter((c) => !c.mergedIntoChatID);
-        setChats((old) => (after ? [...(old || []), ...items] : items));
-        setCursor(page.hasMore ? page.oldestCursor || null : null);
+        const last = items[items.length - 1]?.lastActivity || '';
+        setChats((old) => {
+          if (after) return [...(old || []), ...items];
+          if (!keepOlder) return items;
+          const fresh = new Set(items.map((c) => c.id));
+          return [...items, ...(old || []).filter((c) => !fresh.has(c.id) && (c.lastActivity || '') < last)];
+        });
+        if (!keepOlder) setCursor(page.hasMore ? page.oldestCursor || null : null);
         setError('');
       } catch (err) {
         if (id === seq.current) setError(errorText(err));
@@ -159,8 +168,14 @@ function ChatList({ tab, status, selected, onSelect }: { tab: MessagesTab; statu
     return () => window.clearTimeout(timer);
   }, [load, text]);
   useBeeperChange(() => {
-    if (!text) void load();
+    if (!text && !loadingOlder.current) void load(null, expanded.current);
   });
+
+  const loadOlder = async () => {
+    loadingOlder.current = true;
+    await load(cursor);
+    loadingOlder.current = false;
+  };
 
   const slackCount = status.accounts.filter((a) => a.slack).length;
   return (
@@ -183,7 +198,7 @@ function ChatList({ tab, status, selected, onSelect }: { tab: MessagesTab; statu
         {chats?.map((c) => <ChatRow key={c.id} chat={c} selected={selected === c.id} onSelect={() => onSelect(c)} />)}
         {chats?.length === 0 && <div className="msg-pad">{text ? 'No chats match.' : 'Nothing here.'}</div>}
         {cursor && (
-          <button type="button" className="btn btn-secondary btn-sm msg-more" onClick={() => void load(cursor)}>
+          <button type="button" className="btn btn-secondary btn-sm msg-more" onClick={() => void loadOlder()}>
             Show older chats
           </button>
         )}

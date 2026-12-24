@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import type { NoteMetadata } from '../types';
 import { buildNoteHref } from '../lib/markdown';
 import { isModifiedClick } from '../lib/vaultUtils';
-import { ago, getBeeper, messageText, postBeeper, useBeeperChange, type BeeperStatus, type Chat, type Message, type SlackThread } from '../lib/beeper';
-import { BeeperSetup, ChatRow, ThreadRow, type MessagesTarget } from './messages/MessagesView';
+import { ago, getBeeper, messageText, useBeeperChange, type BeeperStatus, type Message, type Page } from '../lib/beeper';
+import { BeeperSetup, ChatList, type MessagesTarget } from './messages/MessagesView';
 
 interface CalendarEvent {
   id: string;
@@ -17,14 +17,6 @@ interface CalendarEvent {
   needsReply: boolean;
 }
 
-interface Attention {
-  chats: Chat[];
-  more: number;
-  threads: SlackThread[];
-  notionChat: string | null;
-  notion: Message[];
-}
-
 interface HomePanelProps {
   today: string;
   status: BeeperStatus | null;
@@ -34,9 +26,9 @@ interface HomePanelProps {
   onOpenClippings: () => void;
 }
 
-function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+function Section({ title, className = '', action, children }: { title: string; className?: string; action?: ReactNode; children: ReactNode }) {
   return (
-    <section className="home-section">
+    <section className={('home-section ' + className).trim()}>
       <header>
         <h2>{title}</h2>
         {action}
@@ -52,9 +44,22 @@ export function HomePanel({ today, status, unreadNotes, onOpenMessages, onOpenNo
       <Calendar today={today} />
       {status &&
         (status.connected ? (
-          <Messages onOpen={onOpenMessages} />
+          <>
+            <Section
+              title="Messages"
+              className="home-messages"
+              action={
+                <button type="button" className="btn-link" onClick={() => onOpenMessages({ tab: 'threads' })}>
+                  {status.unreadThreads ? 'Slack threads (' + status.unreadThreads + ')' : 'Slack threads'}
+                </button>
+              }
+            >
+              <ChatList tab="inbox" status={status} onSelect={(c) => onOpenMessages({ tab: 'inbox', chat: c.id })} />
+            </Section>
+            <Notion onOpen={onOpenMessages} />
+          </>
         ) : (
-          <Section title="Needs you">
+          <Section title="Messages">
             <BeeperSetup status={status} />
           </Section>
         ))}
@@ -157,85 +162,36 @@ function Calendar({ today }: { today: string }) {
   );
 }
 
-function Messages({ onOpen }: { onOpen: (target: MessagesTarget) => void }) {
-  const [data, setData] = useState<Attention | null>(null);
-  const [error, setError] = useState('');
+function Notion({ onOpen }: { onOpen: (target: MessagesTarget) => void }) {
+  const [messages, setMessages] = useState<Message[]>([]);
   const load = useCallback(async () => {
     try {
-      setData(await getBeeper<Attention>('attention'));
-      setError('');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Messages could not be read.');
+      const page = await getBeeper<Page<Message>>('notion');
+      setMessages(page.items.filter((m) => !NOTION_WELCOME.test(messageText(m))));
+    } catch {
+      setMessages([]);
     }
   }, []);
   useEffect(() => void load(), [load]);
   useBeeperChange(() => void load());
 
-  const markRead = async (path: string, body: unknown) => {
-    try {
-      await postBeeper(path, body);
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not mark this as read.');
-    }
-  };
-  const done = (path: string, body: unknown) => (
-    <button type="button" className="btn btn-ghost btn-xs home-done" onClick={() => void markRead(path, body)}>
-      Mark read
-    </button>
-  );
-  const notion = (data?.notion || []).filter((m) => !NOTION_WELCOME.test(messageText(m)));
-  const clear = data && data.chats.length === 0 && data.threads.length === 0;
-
+  if (messages.length === 0) return null;
   return (
-    <>
-      <Section
-        title="Needs you"
-        action={
-          <button type="button" className="btn-link" onClick={() => onOpen({ tab: 'inbox' })}>
-            All messages
+    <Section title="Notion">
+      {messages.slice(0, 5).map((m) => {
+        const link = notionLink(m);
+        const text = messageText(m).replace('Slack message contains unsupported elements.', '').trim();
+        return link ? (
+          <a key={m.id} className="home-line" href={link} target="_blank" rel="noreferrer">
+            {text} <time>{ago(m.timestamp)}</time>
+          </a>
+        ) : (
+          <button key={m.id} type="button" className="home-line" onClick={() => onOpen({ tab: 'inbox', chat: m.chatID })}>
+            {text} <time>{ago(m.timestamp)}</time>
           </button>
-        }
-      >
-        {error && <p className="home-note msg-failed">{error}</p>}
-        {clear && <p className="home-note">No unread messages or threads.</p>}
-        {data?.threads.map((t) => (
-          <div key={t.chat + t.root} className="home-item">
-            <ThreadRow thread={t} onSelect={() => onOpen({ tab: 'threads', chat: t.chat, thread: t.root })} />
-            {done('thread/read', { chat: t.chat, root: t.root })}
-          </div>
-        ))}
-        {data?.chats.map((c) => (
-          <div key={c.id} className="home-item">
-            <ChatRow chat={c} onSelect={() => onOpen({ tab: 'inbox', chat: c.id })} />
-            {done('chat/read', { chat: c.id })}
-          </div>
-        ))}
-        {!!data?.more && <p className="home-note">And {data.more} more in Messages.</p>}
-      </Section>
-      {data && (
-        <Section title="Notion">
-          {notion.length === 0 && (
-            <p className="home-note">
-              In Notion, open Settings, then Notifications, and turn on Slack notifications. They will appear here.
-            </p>
-          )}
-          {notion.slice(0, 5).map((m) => {
-            const link = notionLink(m);
-            const text = messageText(m).replace('Slack message contains unsupported elements.', '').trim();
-            return link ? (
-              <a key={m.id} className="home-line" href={link} target="_blank" rel="noreferrer">
-                {text} <time>{ago(m.timestamp)}</time>
-              </a>
-            ) : (
-              <button key={m.id} type="button" className="home-line" onClick={() => onOpen({ tab: 'inbox', chat: m.chatID })}>
-                {text} <time>{ago(m.timestamp)}</time>
-              </button>
-            );
-          })}
-        </Section>
-      )}
-    </>
+        );
+      })}
+    </Section>
   );
 }
 

@@ -27,7 +27,7 @@ A local-first web reader & editor for **Obsidian vaults**, **Clippings**, **Obsi
 
 In Server Mode on a Mac, Leaf Web also works as a browser home page:
 
-- **Home** shows today's daily note beside your calendar, unread messages, Notion notifications, and unread clippings.
+- **Home** shows today's daily note beside your calendar, all your messages, Notion notifications, and unread clippings.
 - **Messages** is an inbox for every account connected to [Beeper Desktop](https://www.beeper.com). Its **Slack threads** tab keeps every thread, read or unread, with search and channel filters.
 
 Setup:
