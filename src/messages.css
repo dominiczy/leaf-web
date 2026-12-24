@@ -166,6 +166,11 @@
   .home-panel { width: 340px; }
   .panel-open .quick-capture-card, .panel-open .quick-capture-pill { right: 358px; }
 }
+@media (max-width: 900px) {
+  .topbar .daily-today-btn span, .topbar .quick-search-trigger kbd { display: none; }
+  .topbar-center, .topbar .quick-search-trigger { min-width: 0; }
+  .topbar .quick-search-trigger span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
 @media (max-width: 760px) {
   .msg-view, .msg-view.side { grid-template-columns: minmax(0, 1fr); }
   .msg-view.open .msg-list, .msg-view:not(.open) .msg-pane { display: none; }

@@ -125,7 +125,7 @@ export function App() {
   const [messagesTarget, setMessagesTarget] = useState<MessagesTarget>(parseMessagesTarget);
   const [hasDashboard, setHasDashboard] = useState(false);
   const { status: beeper, live: beeperLive } = useBeeper(hasDashboard);
-  const [panelOpen, setPanelOpen] = useState(savedPanelOpen);
+  const [panelOpen, setPanelOpen] = useState(() => savedPanelOpen() && !panelCoversNote());
   const [panelScreens, setPanelScreens] = useState<SidebarScreen[]>([]);
   const today = useTodayDate();
   const [adapter, setAdapter] = useState<VaultAdapter | null>(null);
@@ -236,9 +236,9 @@ export function App() {
   const canTogglePanel = hasDashboard && view !== 'messages';
   const showPanel = canTogglePanel && panelOpen;
   const togglePanel = useCallback(() => {
-    localStorage.setItem(PANEL_KEY, panelOpen ? '0' : '1');
+    if (view === 'home' || !panelCoversNote()) localStorage.setItem(PANEL_KEY, panelOpen ? '0' : '1');
     setPanelOpen(!panelOpen);
-  }, [panelOpen]);
+  }, [panelOpen, view]);
   useEffect(() => {
     if (!canTogglePanel) return;
     const onKey = (e: KeyboardEvent) => {
