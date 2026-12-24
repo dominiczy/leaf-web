@@ -15,6 +15,7 @@ import {
   MessageSquare,
   Moon,
   MoreHorizontal,
+  PanelRight,
   RefreshCw,
   Save,
   Search,
@@ -73,7 +74,7 @@ import { ClippingsPane } from './components/ClippingsPane';
 import { buildDailyDatePath, DailyCalendar } from './components/DailyCalendar';
 import { FileTreePane } from './components/FileTreePane';
 import { HomePanel } from './components/HomePanel';
-import { MessagesView, type MessagesTab, type MessagesTarget } from './components/messages/MessagesView';
+import { MessagesView, type MessagesTab, type MessagesTarget, type SidebarScreen } from './components/messages/MessagesView';
 import { NoteReader, type EditorMode } from './components/NoteReader';
 import { ProgressRing } from './components/ProgressRing';
 import { PropertiesModal } from './components/PropertiesModal';
@@ -114,11 +115,18 @@ function parseMessagesTarget(): MessagesTarget {
 
 const urlView = () => new URLSearchParams(window.location.search).get('view');
 
+const PANEL_KEY = 'leaf-web:panel-open';
+const savedPanelOpen = () => localStorage.getItem(PANEL_KEY) !== '0';
+/** Narrow windows show the calendar and messages panel over a note instead of beside it. */
+const panelCoversNote = () => window.innerWidth <= 760;
+
 export function App() {
   const [view, setView] = useState<'doc' | 'home' | 'messages'>('doc');
   const [messagesTarget, setMessagesTarget] = useState<MessagesTarget>(parseMessagesTarget);
   const [hasDashboard, setHasDashboard] = useState(false);
   const { status: beeper, live: beeperLive } = useBeeper(hasDashboard);
+  const [panelOpen, setPanelOpen] = useState(savedPanelOpen);
+  const [panelScreens, setPanelScreens] = useState<SidebarScreen[]>([]);
   const today = useTodayDate();
   const [adapter, setAdapter] = useState<VaultAdapter | null>(null);
   const [savedHandle, setSavedHandle] = useState<FileSystemDirectoryHandle | null>(null);
@@ -223,6 +231,25 @@ export function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  // Calendar and messages panel, on every page except the full Messages view
+  const canTogglePanel = hasDashboard && view !== 'messages';
+  const showPanel = canTogglePanel && panelOpen;
+  const togglePanel = useCallback(() => {
+    localStorage.setItem(PANEL_KEY, panelOpen ? '0' : '1');
+    setPanelOpen(!panelOpen);
+  }, [panelOpen]);
+  useEffect(() => {
+    if (!canTogglePanel) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.shiftKey && !e.altKey && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        togglePanel();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [canTogglePanel, togglePanel]);
 
   // Update browser tab title dynamically to match the currently open document (or Clippings Home)!
   useEffect(() => {
@@ -477,6 +504,7 @@ export function App() {
       saveTimerRef.current = null;
     }
     setView('doc');
+    if (panelCoversNote()) setPanelOpen(false);
     setActivePath(null);
     setActiveHeading(null);
     setActiveLine(null);
@@ -505,6 +533,7 @@ export function App() {
       const activeAdapter = options?.vaultAdapter ?? adapter;
       if (!activeAdapter) return;
       setView(options?.onHome ? 'home' : 'doc');
+      if (!options?.onHome && panelCoversNote()) setPanelOpen(false);
 
       if (saveTimerRef.current) {
         window.clearTimeout(saveTimerRef.current);
@@ -695,6 +724,7 @@ export function App() {
       const activeAdapter = options?.vaultAdapter ?? adapter;
       if (!activeAdapter) return;
       setView('home');
+      setPanelOpen(savedPanelOpen());
       if (options?.pushUrl !== false && urlView() !== 'home') {
         window.history.pushState({ view: 'home' }, '', '?view=home');
       }
@@ -1681,7 +1711,7 @@ export function App() {
   })();
 
   return (
-    <div className={`app-shell ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'} ${view}-view`}>
+    <div className={`app-shell ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'} ${view}-view ${showPanel ? 'panel-open' : ''}`}>
       {/* Global Top Navigation Bar */}
       <header className="topbar">
         <div className="topbar-left">
@@ -1795,6 +1825,19 @@ export function App() {
             <span className="save-pill error" title={saveError ?? ''}>
               Save failed
             </span>
+          )}
+
+          {canTogglePanel && (
+            <button
+              type="button"
+              className={`icon-btn ${showPanel ? 'active' : ''}`}
+              onClick={togglePanel}
+              title={(showPanel ? 'Hide' : 'Show') + ' calendar and messages (Cmd/Ctrl+J)'}
+              aria-label="Calendar and messages"
+              aria-pressed={showPanel}
+            >
+              <PanelRight size={16} />
+            </button>
           )}
 
           {/* Single unified menu popover for Note view, Appearance, and Vault controls */}
@@ -2312,10 +2355,12 @@ export function App() {
           )}
         </main>
 
-        {view === 'home' && (
+        {showPanel && (
           <HomePanel
             today={today}
             status={beeper}
+            screens={panelScreens}
+            onScreens={setPanelScreens}
             onOpenMessages={openMessages}
           />
         )}
