@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { ago, getBeeper, messageText, useBeeperChange, type BeeperStatus, type Message, type Page } from '../lib/beeper';
+import { useEffect, useState, type ReactNode } from 'react';
+import type { BeeperStatus } from '../lib/beeper';
 import { BeeperSetup, ChatList, SidebarMessages, type MessagesTarget, type SidebarScreen } from './messages/MessagesView';
 
 interface CalendarEvent {
@@ -45,20 +45,17 @@ export function HomePanel({ today, status, screens, onScreens, onOpenMessages }:
       <Calendar today={today} />
       {status &&
         (status.connected ? (
-          <>
-            <Section
-              title="Messages"
-              className="home-messages"
-              action={
-                <button type="button" className="btn-link" onClick={() => onScreens([{}])}>
-                  {status.unreadThreads ? 'Slack threads (' + status.unreadThreads + ')' : 'Slack threads'}
-                </button>
-              }
-            >
-              <ChatList tab="inbox" status={status} onSelect={(c) => onScreens([{ chat: c.id }])} />
-            </Section>
-            <Notion onOpen={(chat) => onScreens([{ chat }])} />
-          </>
+          <Section
+            title="Messages"
+            className="home-messages"
+            action={
+              <button type="button" className="btn-link" onClick={() => onScreens([{}])}>
+                {status.unreadThreads ? 'Slack threads (' + status.unreadThreads + ')' : 'Slack threads'}
+              </button>
+            }
+          >
+            <ChatList tab="inbox" status={status} onSelect={(c) => onScreens([{ chat: c.id }])} />
+          </Section>
         ) : (
           <Section title="Messages">
             <BeeperSetup status={status} />
@@ -138,45 +135,4 @@ function Calendar({ today }: { today: string }) {
         ))}
     </Section>
   );
-}
-
-function Notion({ onOpen }: { onOpen: (chat: string) => void }) {
-  const [messages, setMessages] = useState<Message[]>([]);
-  const load = useCallback(async () => {
-    try {
-      const page = await getBeeper<Page<Message>>('notion');
-      setMessages(page.items.filter((m) => !NOTION_WELCOME.test(messageText(m))));
-    } catch {
-      setMessages([]);
-    }
-  }, []);
-  useEffect(() => void load(), [load]);
-  useBeeperChange(() => void load());
-
-  if (messages.length === 0) return null;
-  return (
-    <Section title="Notion">
-      {messages.slice(0, 5).map((m) => {
-        const link = notionLink(m);
-        const text = messageText(m).replace('Slack message contains unsupported elements.', '').trim();
-        return link ? (
-          <a key={m.id} className="home-line" href={link} target="_blank" rel="noreferrer">
-            {text} <time>{ago(m.timestamp)}</time>
-          </a>
-        ) : (
-          <button key={m.id} type="button" className="home-line" onClick={() => onOpen(m.chatID)}>
-            {text} <time>{ago(m.timestamp)}</time>
-          </button>
-        );
-      })}
-    </Section>
-  );
-}
-
-const NOTION_WELCOME = /Slack integration allows you|workspace was successfully connected/;
-
-function notionLink(m: Message): string | null {
-  const doc = new DOMParser().parseFromString(m.text || '', 'text/html');
-  const links = [...doc.querySelectorAll('a')].map((a) => a.href);
-  return links.find((href) => /^https:\/\/(www\.|app\.)?notion\.(so|com)\//.test(href) && !/\/(help|invite)\//.test(href)) || null;
 }
