@@ -575,14 +575,6 @@ export function createBeeper({
         ),
       };
     },
-    'GET /notion': () => ({
-      items: db
-        .prepare(
-          "SELECT json FROM messages WHERE hidden = 0 AND chat = (SELECT id FROM chats WHERE title LIKE 'Notion%' ORDER BY newest DESC LIMIT 1) ORDER BY ts DESC LIMIT 8",
-        )
-        .all()
-        .map((r) => JSON.parse(r.json)),
-    }),
     'GET /chat': ({ query }) => beeper('/v1/chats/' + enc(query.id) + '?maxParticipantCount=500'),
     'GET /messages': async ({ query }) => {
       const { chat, cursor, slack } = query;

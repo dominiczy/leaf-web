@@ -27,14 +27,14 @@ A local-first web reader & editor for **Obsidian vaults**, **Clippings**, **Obsi
 
 In Server Mode on a Mac, Leaf Web also works as a browser home page:
 
-- **Home** shows today's daily note beside a panel with your calendar, all your messages, and Notion notifications. Show or hide the panel on any note, Base, or clipping with the button at the top right or `Cmd/Ctrl+J`.
+- **Home** shows today's daily note beside a panel with your calendar and all your messages. Show or hide the panel on any note, Base, or clipping with the button at the top right or `Cmd/Ctrl+J`.
 - **Messages** is an inbox for every account connected to [Beeper Desktop](https://www.beeper.com). Right-click a chat to mark it unread, pin, mute, archive, set a reminder, or move it to Low priority, and press Escape to close it. The **Slack threads** tab keeps every thread, read or unread, with search and channel filters.
 
 Setup:
 
 - **Messages:** keep Beeper Desktop running with its API enabled, then click **Connect** in Leaf Web. The access token and Slack thread index are stored in `~/.beeper-inbox`, outside this repository.
 - **Calendar:** sign in with the [`gws`](https://github.com/googleworkspace/cli) command. Leaf Web reads the primary calendar. For more than one Google account, sign in to each with its own `GOOGLE_WORKSPACE_CLI_CONFIG_DIR`, then list those folders in `GWS_CONFIG_DIRS`, separated by colons.
-- **Notion:** in Notion, turn on Slack notifications under **Settings > Notifications**.
+- **Notion:** to get Notion notifications as a Slack chat, turn on Slack notifications in Notion under **Settings > Notifications**.
 
 Needs Node 24 or later. Settings: `THREAD_DAYS` (90), `THREAD_WORKSPACE` (show Slack threads from one workspace only, by name), `BEEPER_URL`, `BEEPER_DATA_DIR`, `GWS_COMMAND`, `GWS_CONFIG_DIRS`.
 
