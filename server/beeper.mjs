@@ -89,7 +89,8 @@ export function createBeeper({
       } catch {}
       throw new ApiError(res.status, String(message));
     }
-    return res.status === 204 ? null : res.json();
+    const text = await res.text();
+    return text ? JSON.parse(text) : null;
   }
   const enc = encodeURIComponent;
   const params = (o) => {
@@ -512,7 +513,7 @@ export function createBeeper({
     }
     const chats = await Promise.all(pins.ids.map((id) => beeper('/v1/chats/' + enc(id)).catch(() => null)));
     return chats
-      .filter((c) => c?.isPinned && !c.isArchived && (!accountIDs || accountIDs.includes(c.accountID)))
+      .filter((c) => c?.isPinned && !c.isArchived && !c.isLowPriority && (!accountIDs || accountIDs.includes(c.accountID)))
       .sort((a, b) => (b.lastActivity || '').localeCompare(a.lastActivity || ''));
   }
 
@@ -671,13 +672,39 @@ export function createBeeper({
           (body.remove ? '/' + enc(body.key) : ''),
         body.remove ? { method: 'DELETE' } : { method: 'POST', body: { reactionKey: body.key } },
       ),
-    'POST /chat/read': ({ body }) =>
-      beeper('/v1/chats/' + enc(body.chat) + '/read', { method: 'POST', body: {} }),
-    'POST /chat/archive': async ({ body }) => {
-      await beeper('/v1/chats/' + enc(body.chat) + '/archive', {
-        method: 'POST',
-        body: { archived: body.archived },
+    'POST /chat/read': async ({ body }) => {
+      const path = '/v1/chats/' + enc(body.chat);
+      try {
+        await beeper(path + '/read', { method: 'POST', body: {} });
+      } catch (e) {
+        if (e.status !== 500) throw e;
+        // Beeper cannot always work out the last message of a chat marked unread by hand, so name it.
+        const messageID = latest((await beeper(path + '/messages')).items)?.id;
+        if (!messageID) throw e;
+        await beeper(path + '/read', { method: 'POST', body: { messageID } });
+      }
+      return { ok: true };
+    },
+    'POST /chat/unread': async ({ body }) => {
+      await beeper('/v1/chats/' + enc(body.chat) + '/unread', { method: 'POST', body: {} });
+      return { ok: true };
+    },
+    'POST /chat/update': async ({ body }) => {
+      const fields = ['isPinned', 'isMuted', 'isLowPriority', 'isArchived'].filter((k) => typeof body[k] === 'boolean');
+      if (!fields.length) throw new ApiError(400, 'Nothing to change');
+      await beeper('/v1/chats/' + enc(body.chat), {
+        method: 'PATCH',
+        body: Object.fromEntries(fields.map((k) => [k, body[k]])),
       });
+      if (fields.includes('isPinned')) pins.at = 0;
+      // Beeper sends no live event when a chat is muted.
+      push('change', { type: 'chat.updated', chatID: body.chat });
+      return { ok: true };
+    },
+    'POST /chat/remind': async ({ body }) => {
+      const path = '/v1/chats/' + enc(body.chat) + '/reminders';
+      if (body.at) await beeper(path, { method: 'POST', body: { reminder: { remindAt: body.at } } });
+      else await beeper(path, { method: 'DELETE' });
       return { ok: true };
     },
     'POST /focus': ({ body }) =>

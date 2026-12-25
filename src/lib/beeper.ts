@@ -57,6 +57,9 @@ export interface Chat {
   isMarkedUnread?: boolean;
   isMuted?: boolean;
   isPinned?: boolean;
+  isLowPriority?: boolean;
+  isArchived?: boolean;
+  reminder?: { remindAt?: string } | null;
   isReadOnly?: boolean;
   mergedIntoChatID?: string;
   preview?: Message;

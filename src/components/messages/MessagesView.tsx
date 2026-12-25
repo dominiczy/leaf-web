@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import {
   ago,
   BeeperError,
@@ -15,12 +15,14 @@ import {
   type Person,
   type SlackThread,
 } from '../../lib/beeper';
-import { Archive, ArrowLeft, CircleDot, Hash, Maximize2, MessagesSquare, Pin } from 'lucide-react';
+import { Archive, ArrowLeft, CircleDot, Clock, Hash, Maximize2, MessagesSquare, MoreHorizontal, Pin } from 'lucide-react';
+import { useEscape } from '../../lib/useEscape';
+import { ChatMenu, isUnread, reminderAt, reminderText, runChatAction, type ChatAction, type MenuAt } from './ChatMenu';
 import { Composer } from './Composer';
 import { Avatar, Timeline } from './Timeline';
 import '../../messages.css';
 
-export type MessagesTab = 'inbox' | 'threads' | 'archive';
+export type MessagesTab = 'inbox' | 'threads' | 'low' | 'archive';
 export interface MessagesTarget {
   tab: MessagesTab;
   chat?: string;
@@ -62,11 +64,13 @@ export function MessagesView({ status, live, target, onNavigate }: MessagesViewP
   const { tab, chat, thread, focus } = target;
   const slackAccounts = useMemo(() => new Set(status.accounts.filter((a) => a.slack).map((a) => a.id)), [status.accounts]);
   const [channel, setChannel] = useState('');
+  useEscape(chat ? () => onNavigate(thread && tab !== 'threads' ? { tab, chat } : { tab }) : null);
   if (!status.connected) return <BeeperSetup status={status} />;
 
   const tabs: [MessagesTab, string][] = [
     ['inbox', 'Inbox'],
-    ['threads', status.unreadThreads ? 'Slack threads (' + status.unreadThreads + ')' : 'Slack threads'],
+    ['threads', status.unreadThreads ? 'Threads (' + status.unreadThreads + ')' : 'Threads'],
+    ['low', 'Low priority'],
     ['archive', 'Archive'],
   ];
   const note = !live
@@ -94,7 +98,7 @@ export function MessagesView({ status, live, target, onNavigate }: MessagesViewP
             onSelect={(t) => onNavigate({ tab, chat: t.chat, thread: t.root })}
           />
         ) : (
-          <ChatList key={tab} tab={tab} status={status} selected={chat} onSelect={(c) => onNavigate({ tab, chat: c.id })} />
+          <ChatList key={tab} tab={tab} status={status} selected={chat} onSelect={(c) => onNavigate({ tab, chat: c.id })} onLeave={() => onNavigate({ tab })} />
         )}
         {note && <div className="msg-status">{note}</div>}
       </section>
@@ -113,7 +117,6 @@ export function MessagesView({ status, live, target, onNavigate }: MessagesViewP
           <ChatPane
             key={chat}
             chat={chat}
-            archived={tab === 'archive'}
             slackAccounts={slackAccounts}
             openThread={thread}
             focus={focus}
@@ -145,6 +148,7 @@ export function SidebarMessages({ status, screens, onChange, onExpand }: { statu
   const back = () => onChange(screens.slice(0, -1));
   const open = (screen: SidebarScreen) => onChange([...screens, screen]);
   const fromChannel = !!screens[screens.length - 2]?.chat;
+  useEscape(screens.length ? back : null);
 
   return screens.map((s, i) => {
     const top = i === screens.length - 1;
@@ -185,7 +189,6 @@ export function SidebarMessages({ status, screens, onChange, onExpand }: { statu
         ) : (
           <ChatPane
             chat={chat}
-            archived={false}
             slackAccounts={slackAccounts}
             focus={focus}
             onOpenThread={(root) => onChange([...screens.slice(0, -1), { chat, focus: root }, { chat, thread: root }])}
@@ -199,7 +202,7 @@ export function SidebarMessages({ status, screens, onChange, onExpand }: { statu
   });
 }
 
-function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
+function IconButton({ label, onClick, children }: { label: string; onClick: (e: MouseEvent<HTMLButtonElement>) => void; children: ReactNode }) {
   return (
     <button type="button" className="btn btn-ghost btn-sm msg-icon" title={label} aria-label={label} onClick={onClick}>
       {children}
@@ -207,7 +210,7 @@ function IconButton({ label, onClick, children }: { label: string; onClick: () =
   );
 }
 
-export function ChatList({ tab, status, selected, onSelect }: { tab: MessagesTab; status: BeeperStatus; selected?: string; onSelect: (c: Chat) => void }) {
+export function ChatList({ tab, status, selected, onSelect, onLeave }: { tab: MessagesTab; status: BeeperStatus; selected?: string; onSelect: (c: Chat) => void; /** Close the selected chat. */ onLeave?: () => void }) {
   const [text, setText] = useState('');
   const [account, setAccount] = useState('');
   const [chats, setChats] = useState<Chat[] | null>(null);
@@ -222,7 +225,7 @@ export function ChatList({ tab, status, selected, onSelect }: { tab: MessagesTab
       const id = ++seq.current;
       expanded.current = !!after || keepOlder;
       try {
-        const page = await getBeeper<Page<Chat>>('chats', { q: text, account, cursor: after, inbox: tab === 'archive' && 'archive' });
+        const page = await getBeeper<Page<Chat>>('chats', { q: text, account, cursor: after, inbox: tab === 'archive' ? 'archive' : tab === 'low' && 'low-priority' });
         if (id !== seq.current) return;
         const items = page.items.filter((c) => !c.mergedIntoChatID);
         const last = items[items.length - 1]?.lastActivity || '';
@@ -230,7 +233,7 @@ export function ChatList({ tab, status, selected, onSelect }: { tab: MessagesTab
           if (after) return [...(old || []), ...items];
           if (!keepOlder) return items;
           const fresh = new Set(items.map((c) => c.id));
-          return [...items, ...(old || []).filter((c) => !fresh.has(c.id) && (c.lastActivity || '') < last)];
+          return [...items, ...(old || []).filter((c) => !fresh.has(c.id) && (c.lastActivity || '') < last).sort((a, b) => (b.lastActivity || '').localeCompare(a.lastActivity || ''))];
         });
         if (!keepOlder) setCursor(page.hasMore ? page.oldestCursor || null : null);
         setError('');
@@ -254,6 +257,20 @@ export function ChatList({ tab, status, selected, onSelect }: { tab: MessagesTab
     loadingOlder.current = false;
   };
 
+  const [menu, setMenu] = useState<{ chat: Chat; at: MenuAt } | null>(null);
+  const act = async (c: Chat, action: ChatAction) => {
+    // An open chat marks itself read, so close it before marking it unread.
+    if (c.id === selected && (action.moves || action.patch.isMarkedUnread)) onLeave?.();
+    setChats((old) => old && (action.moves && !text ? old.filter((x) => x.id !== c.id) : old.map((x) => (x.id === c.id ? { ...x, ...action.patch } : x))));
+    try {
+      await runChatAction(c, action);
+      if (!text) await load(null, expanded.current);
+    } catch (err) {
+      await load(null, expanded.current);
+      setError(errorText(err));
+    }
+  };
+
   const slackCount = status.accounts.filter((a) => a.slack).length;
   return (
     <>
@@ -272,7 +289,7 @@ export function ChatList({ tab, status, selected, onSelect }: { tab: MessagesTab
       </div>
       <div className="msg-rows">
         {error && <div className="msg-failed msg-pad">{error}</div>}
-        {chats?.map((c) => <ChatRow key={c.id} chat={c} selected={selected === c.id} onSelect={() => onSelect(c)} />)}
+        {chats?.map((c) => <ChatRow key={c.id} chat={c} selected={selected === c.id} onSelect={() => onSelect(c)} onMenu={(at) => setMenu({ chat: c, at })} />)}
         {chats?.length === 0 && <div className="msg-pad">{text ? 'No chats match.' : 'Nothing here.'}</div>}
         {cursor && (
           <button type="button" className="btn btn-secondary btn-sm msg-more" onClick={() => void loadOlder()}>
@@ -280,26 +297,59 @@ export function ChatList({ tab, status, selected, onSelect }: { tab: MessagesTab
           </button>
         )}
       </div>
+      {menu && (
+        <ChatMenu
+          chat={menu.chat}
+          at={menu.at}
+          onClose={() => setMenu(null)}
+          onAction={(action) => void act(menu.chat, action)}
+          onOpenInBeeper={() => void postBeeper('focus', { chat: menu.chat.id }).catch((err) => setError(errorText(err)))}
+        />
+      )}
     </>
   );
 }
 
-export function ChatRow({ chat: c, selected, onSelect }: { chat: Chat; selected?: boolean; onSelect: () => void }) {
-  const unread = !c.isMuted && (c.unreadCount > 0 || c.isMarkedUnread);
+/** Places a menu under the button that opened it. */
+const below = (e: MouseEvent<HTMLElement>): MenuAt => {
+  const box = e.currentTarget.getBoundingClientRect();
+  return { x: box.left, y: box.bottom + 4 };
+};
+
+function ChatRow({ chat: c, selected, onSelect, onMenu }: { chat: Chat; selected?: boolean; onSelect: () => void; onMenu: (at: MenuAt) => void }) {
+  const unread = !c.isMuted && isUnread(c);
+  const reminder = reminderAt(c);
   const p = c.preview;
   const other = c.participants.items.find((x) => !x.isSelf);
   const sender = p && (p.isSender ? 'You' : c.type === 'group' ? firstName(c.participants.items.find((x) => x.id === p.senderID)?.fullName || p.senderName) : '');
   return (
-    <button type="button" className={'msg-row' + (unread ? ' unread' : '')} aria-current={selected} onClick={onSelect}>
-      <Avatar id={c.id} name={c.title} img={c.imgURL || (c.type === 'single' ? other?.imgURL : undefined)} network={c.network} />
-      <span className="msg-row-title">{c.title}</span>
-      <span className="msg-row-time">
-        {c.isPinned && <Pin size={11} aria-label="Pinned" />}
-        {c.lastActivity && ago(c.lastActivity)}
-      </span>
-      <span className="msg-row-line">{p ? [sender, messageText(p)].filter(Boolean).join(': ') : c.network}</span>
-      {unread && <span className="msg-count">{c.unreadCount || ''}</span>}
-    </button>
+    <div
+      className="msg-item"
+      onContextMenu={(e) => {
+        e.preventDefault();
+        onMenu({ x: e.clientX, y: e.clientY });
+      }}
+    >
+      <button type="button" className={'msg-row' + (unread ? ' unread' : '')} aria-current={selected} onClick={onSelect}>
+        <Avatar id={c.id} name={c.title} img={c.imgURL || (c.type === 'single' ? other?.imgURL : undefined)} network={c.network} />
+        <span className="msg-row-title">{c.title}</span>
+        <span className="msg-row-time">
+          {reminder && (
+            <span title={'Reminder: ' + reminderText(reminder)}>
+              <Clock size={11} aria-label="Reminder set" />
+            </span>
+          )}
+          {c.isPinned && <Pin size={11} aria-label="Pinned" />}
+          {c.lastActivity && ago(c.lastActivity)}
+        </span>
+        <span className="msg-row-line">{p ? [sender, messageText(p)].filter(Boolean).join(': ') : c.network}</span>
+        {unread && <span className="msg-count">{c.unreadCount || ''}</span>}
+        {c.isMuted && c.isMarkedUnread && <i className="msg-dot" title="Marked unread" />}
+      </button>
+      <button type="button" className="btn msg-item-menu" title="Chat options" aria-label={'Options for ' + c.title} aria-haspopup="menu" onClick={(e) => onMenu(below(e))}>
+        <MoreHorizontal size={15} />
+      </button>
+    </div>
   );
 }
 
@@ -406,16 +456,16 @@ export function ThreadRow({ thread: t, selected, onSelect }: { thread: SlackThre
 function useChat(id: string) {
   const [chat, setChat] = useState<Chat | null>(null);
   const [error, setError] = useState('');
-  useEffect(() => {
-    let stopped = false;
+  const current = useRef(id);
+  current.current = id;
+  const load = useCallback(() => {
     getBeeper<Chat>('chat', { id }).then(
-      (c) => !stopped && setChat(c),
-      (err) => !stopped && setError(errorText(err)),
+      (c) => current.current === id && setChat(c),
+      (err) => current.current === id && setError(errorText(err)),
     );
-    return () => {
-      stopped = true;
-    };
   }, [id]);
+  useEffect(load, [load]);
+  useBeeperChange(load, id);
   const people = useMemo(() => new Map<string, Person>(chat?.participants.items.map((p) => [p.id, p])), [chat]);
   return { chat, people, error };
 }
@@ -443,7 +493,6 @@ const merge = (a: Message[], b: Message[]) =>
 
 interface ChatPaneProps {
   chat: string;
-  archived: boolean;
   slackAccounts: Set<string>;
   openThread?: string;
   focus?: string;
@@ -454,7 +503,7 @@ interface ChatPaneProps {
   onExpand?: () => void;
 }
 
-function ChatPane({ chat: id, archived, slackAccounts, openThread, focus, onOpenThread, onThreadList, onClose, onExpand }: ChatPaneProps) {
+function ChatPane({ chat: id, slackAccounts, openThread, focus, onOpenThread, onThreadList, onClose, onExpand }: ChatPaneProps) {
   const { chat, people, error: chatError } = useChat(id);
   const [messages, setMessages] = useState<Message[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -463,6 +512,17 @@ function ChatPane({ chat: id, archived, slackAccounts, openThread, focus, onOpen
   const { attempt, onReact, onOpenInBeeper } = useActions(setError);
   const slack = !!chat && slackAccounts.has(chat.accountID);
   const loaded = !!chat;
+  const [menu, setMenu] = useState<MenuAt | null>(null);
+  /** Off once the chat is closed or marked unread, so a late refresh cannot mark it read. */
+  const reading = useRef(true);
+  /** Newest message already marked read. Marking read is itself a change, so this stops it repeating. */
+  const readTo = useRef<string | null>(null);
+  useEffect(() => {
+    reading.current = true;
+    return () => {
+      reading.current = false;
+    };
+  }, []);
 
   const refresh = useCallback(async () => {
     if (!loaded) return;
@@ -476,7 +536,14 @@ function ChatPane({ chat: id, archived, slackAccounts, openThread, focus, onOpen
       const from = items[0]?.timestamp || '';
       setMessages((old) => merge((old || []).filter((m) => m.timestamp < from), items));
       setCursor((old) => old ?? (page.hasMore ? page.oldestCursor || null : null));
-      if (document.hasFocus()) await postBeeper('chat/read', { chat: id });
+      const newest = items[items.length - 1]?.id || '';
+      if (document.hasFocus() && reading.current && newest !== readTo.current) {
+        readTo.current = newest;
+        await postBeeper('chat/read', { chat: id }).catch((err) => {
+          readTo.current = null;
+          throw err;
+        });
+      }
     } catch (err) {
       setError(errorText(err));
     }
@@ -498,9 +565,19 @@ function ChatPane({ chat: id, archived, slackAccounts, openThread, focus, onOpen
     }
   };
 
-  const archive = async () => {
-    if (await attempt(postBeeper('chat/archive', { chat: id, archived: !archived }))) onClose();
+  const archived = !!chat?.isArchived;
+  const act = async (action: ChatAction) => {
+    if (action.patch.isMarkedUnread) reading.current = false;
+    const done = chat && (await attempt(runChatAction(chat, action)));
+    if (done && (action.moves || action.patch.isMarkedUnread)) onClose();
+    else reading.current = true;
   };
+  const archive = () => act({ path: 'chat/update', body: { isArchived: !archived }, patch: {}, moves: true });
+  const more = (
+    <IconButton label="Chat options" onClick={(e) => setMenu(below(e))}>
+      <MoreHorizontal size={16} />
+    </IconButton>
+  );
 
   return (
     <div className="msg-pane msg-first">
@@ -525,9 +602,10 @@ function ChatPane({ chat: id, archived, slackAccounts, openThread, focus, onOpen
                 <MessagesSquare size={16} />
               </IconButton>
             )}
-            <IconButton label="Archive" onClick={() => void archive()}>
+            <IconButton label={archived ? 'Unarchive' : 'Archive'} onClick={() => void archive()}>
               <Archive size={16} />
             </IconButton>
+            {more}
             <IconButton label="Open full screen" onClick={onExpand}>
               <Maximize2 size={15} />
             </IconButton>
@@ -545,7 +623,17 @@ function ChatPane({ chat: id, archived, slackAccounts, openThread, focus, onOpen
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => void attempt(postBeeper('focus', { chat: id }))}>
               Open in Beeper
             </button>
+            {more}
           </>
+        )}
+        {menu && chat && (
+          <ChatMenu
+            chat={chat}
+            at={menu}
+            onClose={() => setMenu(null)}
+            onAction={(action) => void act(action)}
+            onOpenInBeeper={() => void attempt(postBeeper('focus', { chat: id }))}
+          />
         )}
       </header>
       {(error || chatError) && <div className="msg-failed msg-pad">{error || chatError}</div>}

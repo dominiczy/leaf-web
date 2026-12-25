@@ -169,6 +169,11 @@ export function Composer({ chat, thread, placeholder, people, quote, onClearQuot
                 return;
               }
             }
+            if (e.key === 'Escape' && quote) {
+              e.stopPropagation();
+              onClearQuote?.();
+              return;
+            }
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
               void send();
