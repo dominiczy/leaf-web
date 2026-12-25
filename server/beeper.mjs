@@ -89,7 +89,8 @@ export function createBeeper({
       } catch {}
       throw new ApiError(res.status, String(message));
     }
-    return res.status === 204 ? null : res.json();
+    const text = await res.text();
+    return text ? JSON.parse(text) : null;
   }
   const enc = encodeURIComponent;
   const params = (o) => {

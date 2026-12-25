@@ -515,6 +515,8 @@ function ChatPane({ chat: id, slackAccounts, openThread, focus, onOpenThread, on
   const [menu, setMenu] = useState<MenuAt | null>(null);
   /** Off once the chat is closed or marked unread, so a late refresh cannot mark it read. */
   const reading = useRef(true);
+  /** Newest message already marked read. Marking read is itself a change, so this stops it repeating. */
+  const readTo = useRef<string | null>(null);
   useEffect(() => {
     reading.current = true;
     return () => {
@@ -534,7 +536,14 @@ function ChatPane({ chat: id, slackAccounts, openThread, focus, onOpenThread, on
       const from = items[0]?.timestamp || '';
       setMessages((old) => merge((old || []).filter((m) => m.timestamp < from), items));
       setCursor((old) => old ?? (page.hasMore ? page.oldestCursor || null : null));
-      if (document.hasFocus() && reading.current) await postBeeper('chat/read', { chat: id });
+      const newest = items[items.length - 1]?.id || '';
+      if (document.hasFocus() && reading.current && newest !== readTo.current) {
+        readTo.current = newest;
+        await postBeeper('chat/read', { chat: id }).catch((err) => {
+          readTo.current = null;
+          throw err;
+        });
+      }
     } catch (err) {
       setError(errorText(err));
     }
