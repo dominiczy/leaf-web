@@ -18,6 +18,9 @@ interface CalendarEvent {
 interface HomePanelProps {
   today: string;
   status: BeeperStatus | null;
+  /** Chats and threads open in the panel. Kept by the app so they survive hiding it. */
+  screens: SidebarScreen[];
+  onScreens: (screens: SidebarScreen[]) => void;
   onOpenMessages: (target: MessagesTarget) => void;
 }
 
@@ -33,8 +36,7 @@ function Section({ title, className = '', action, children }: { title: string; c
   );
 }
 
-export function HomePanel({ today, status, onOpenMessages }: HomePanelProps) {
-  const [screens, setScreens] = useState<SidebarScreen[]>([]);
+export function HomePanel({ today, status, screens, onScreens, onOpenMessages }: HomePanelProps) {
   const connected = !!status?.connected;
 
   return (
@@ -48,14 +50,14 @@ export function HomePanel({ today, status, onOpenMessages }: HomePanelProps) {
               title="Messages"
               className="home-messages"
               action={
-                <button type="button" className="btn-link" onClick={() => setScreens([{}])}>
+                <button type="button" className="btn-link" onClick={() => onScreens([{}])}>
                   {status.unreadThreads ? 'Slack threads (' + status.unreadThreads + ')' : 'Slack threads'}
                 </button>
               }
             >
-              <ChatList tab="inbox" status={status} onSelect={(c) => setScreens([{ chat: c.id }])} />
+              <ChatList tab="inbox" status={status} onSelect={(c) => onScreens([{ chat: c.id }])} />
             </Section>
-            <Notion onOpen={(chat) => setScreens([{ chat }])} />
+            <Notion onOpen={(chat) => onScreens([{ chat }])} />
           </>
         ) : (
           <Section title="Messages">
@@ -63,7 +65,7 @@ export function HomePanel({ today, status, onOpenMessages }: HomePanelProps) {
           </Section>
         ))}
       </div>
-      {status && connected && <SidebarMessages status={status} screens={screens} onChange={setScreens} onExpand={onOpenMessages} />}
+      {status && connected && <SidebarMessages status={status} screens={screens} onChange={onScreens} onExpand={onOpenMessages} />}
     </aside>
   );
 }

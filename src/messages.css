@@ -156,7 +156,7 @@
 .home-line { display: block; width: 100%; padding: 5px 16px; border: 0; background: none; text-decoration: none; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-line:hover { background: var(--bg-hover); }
 .home-line time { color: var(--text-muted); font-size: 12px; }
-.home-view .quick-capture-card, .home-view .quick-capture-pill { right: 418px; }
+.panel-open .quick-capture-card, .panel-open .quick-capture-pill { right: 418px; }
 .messages-view .quick-capture-card, .messages-view .quick-capture-pill { display: none; }
 .home-start { margin: auto; text-align: center; color: var(--text-secondary); }
 
@@ -164,7 +164,12 @@
   .msg-view.side { grid-template-columns: 280px minmax(0, 1fr); }
   .msg-view.side .msg-first { display: none; }
   .home-panel { width: 340px; }
-  .home-view .quick-capture-card, .home-view .quick-capture-pill { right: 358px; }
+  .panel-open .quick-capture-card, .panel-open .quick-capture-pill { right: 358px; }
+}
+@media (max-width: 900px) {
+  .topbar .daily-today-btn span, .topbar .quick-search-trigger kbd { display: none; }
+  .topbar-center, .topbar .quick-search-trigger { min-width: 0; }
+  .topbar .quick-search-trigger span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 @media (max-width: 760px) {
   .msg-view, .msg-view.side { grid-template-columns: minmax(0, 1fr); }
@@ -173,6 +178,8 @@
   .workspace-body.home { flex-direction: column; overflow-y: auto; }
   .workspace-body.home .main-pane { order: 2; min-height: 70vh; flex-shrink: 0; }
   .home-panel { width: 100%; overflow: visible; border-left: 0; flex-shrink: 0; }
-  .home-view .quick-capture-card, .home-view .quick-capture-pill { right: 18px; }
+  .panel-open:not(.home-view) .home-panel { position: fixed; top: 46px; right: 0; bottom: 0; z-index: 15; }
+  .panel-open:not(.home-view) .quick-capture-card, .panel-open:not(.home-view) .quick-capture-pill { display: none; }
+  .panel-open .quick-capture-card, .panel-open .quick-capture-pill { right: 18px; }
   .home-view:has(.home-screen) .quick-capture-card, .home-view:has(.home-screen) .quick-capture-pill { display: none; }
 }
