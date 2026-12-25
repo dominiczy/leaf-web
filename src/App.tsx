@@ -107,7 +107,7 @@ function parseMessagesTarget(): MessagesTarget {
   const params = new URLSearchParams(window.location.search);
   const tab = params.get('tab');
   return {
-    tab: (tab === 'threads' || tab === 'archive' ? tab : 'inbox') as MessagesTab,
+    tab: (tab === 'threads' || tab === 'low' || tab === 'archive' ? tab : 'inbox') as MessagesTab,
     chat: params.get('chat') || undefined,
     thread: params.get('thread') || undefined,
   };
