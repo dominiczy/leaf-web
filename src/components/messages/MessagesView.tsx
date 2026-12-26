@@ -501,7 +501,9 @@ function useActions(setError: (message: string) => void) {
 }
 
 const merge = (a: Message[], b: Message[]) =>
-  [...new Map([...a, ...b].map((m) => [m.id, m])).values()].sort((x, y) => x.timestamp.localeCompare(y.timestamp));
+  [...new Map([...a, ...b].map((m) => [m.id, m])).values()].sort(
+    (x, y) => x.timestamp.localeCompare(y.timestamp) || Number(x.sortKey) - Number(y.sortKey),
+  );
 
 /** Past this many messages an unread backlog is skipped, and the chat opens at the newest message. */
 const BACKLOG = 500;
@@ -551,26 +553,28 @@ function ChatPane({ chat: id, slackAccounts, openThread, focus, onOpenThread, on
     if (!loaded) return;
     try {
       let page = await getBeeper<Page<Message>>('messages', { chat: id, slack: slack && '1' });
-      let items = page.items;
+      let items = merge([], page.items);
       const loadBackTo = async (reached: () => boolean, more = () => true) => {
         while (!reached() && page.hasMore && page.oldestCursor && more()) {
           page = await getBeeper<Page<Message>>('messages', { chat: id, slack: slack && '1', cursor: page.oldestCursor });
-          items = [...page.items, ...items];
+          items = merge(page.items, items);
         }
         return reached() || !page.hasMore;
       };
       if (focus) await loadBackTo(() => items.some((m) => m.id === focus));
       else if (!opened.current && atOpen.current?.unreadCount) {
-        const readKey = Number(atOpen.current.lastReadMessageSortKey || 0);
+        const { unreadCount, lastReadMessageSortKey } = atOpen.current;
+        const readKey = Number(lastReadMessageSortKey || 0);
+        const isNew = (m: Message) => !!m.isUnread && !m.isSender && Number(m.sortKey) > readKey;
         const latest = { page, items };
         const deadline = Date.now() + BACKLOG_MS;
         const found = await loadBackTo(
-          () => items.some((m) => Number(m.sortKey) <= readKey),
+          () => items.some((m) => Number(m.sortKey) <= readKey) || items.filter(isNew).length >= unreadCount,
           () => items.length < BACKLOG && Date.now() < deadline,
         );
         if (!found) ({ page, items } = latest);
         else if (!opened.current)
-          setFirstNew(items.find((m) => m.isUnread && !m.isSender && !m.isHidden && m.type !== 'REACTION' && Number(m.sortKey) > readKey)?.id || null);
+          setFirstNew(items.find((m) => isNew(m) && !m.isHidden && m.type !== 'REACTION')?.id || null);
       }
       opened.current = true;
       const from = items[0]?.timestamp || '';
@@ -696,7 +700,9 @@ function ChatPane({ chat: id, slackAccounts, openThread, focus, onOpenThread, on
         onReact={onReact}
         onOpenInBeeper={onOpenInBeeper}
         header={
-          cursor && (
+          !messages ? (
+            <div className="msg-notice msg-loading">Loading…</div>
+          ) : cursor && (
             <button type="button" className="btn btn-secondary btn-sm msg-more" onClick={() => void older()}>
               Show earlier messages
             </button>
