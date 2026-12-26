@@ -1,4 +1,5 @@
-import { Fragment, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { ArrowDown } from 'lucide-react';
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ago,
   assetUrl,
@@ -96,6 +97,8 @@ export interface TimelineProps {
   thread?: { readTo: string | null };
   openThread?: string | null;
   highlight?: string | null;
+  /** The oldest unread message when the chat was opened. */
+  firstNew?: string | null;
   header?: ReactNode;
   scrollKey: string;
   onReply?: (m: Message) => void;
@@ -109,14 +112,33 @@ export function Timeline(props: TimelineProps) {
   const box = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
-  const before = useRef({ key: '', first: '', height: 0 });
+  const before = useRef({ key: '', first: '', last: '', height: 0 });
+  /** The "New" line, held in place while content above it loads, until the reader scrolls. */
+  const held = useRef<{ line: HTMLElement; top: number } | null>(null);
+  const [away, setAway] = useState(false);
+
+  const distance = () => box.current!.scrollHeight - box.current!.scrollTop - box.current!.clientHeight;
+  const toLatest = () => {
+    held.current = null;
+    pinned.current = true;
+    box.current!.scrollTop = box.current!.scrollHeight;
+  };
+  const toLine = (line: HTMLElement) => {
+    const el = box.current!;
+    line.scrollIntoView({ block: 'start' });
+    held.current = { line, top: el.scrollTop };
+    pinned.current = false;
+  };
 
   // Stay at the newest message while content loads, unless the reader has scrolled up.
   useLayoutEffect(() => {
     const el = box.current!;
     pinned.current = !highlight;
+    held.current = null;
     const observer = new ResizeObserver(() => {
-      if (pinned.current) el.scrollTop = el.scrollHeight;
+      if (held.current) toLine(held.current.line);
+      else if (pinned.current) el.scrollTop = el.scrollHeight;
+      setAway(distance() > 300);
     });
     observer.observe(inner.current!);
     observer.observe(el);
@@ -126,10 +148,12 @@ export function Timeline(props: TimelineProps) {
   useLayoutEffect(() => {
     const el = box.current!;
     const first = messages[0]?.id || '';
+    const last = messages[messages.length - 1];
     const prev = before.current;
+    if (prev.key === scrollKey && prev.last && last && prev.last !== last.id && last.isSender) toLatest();
     if (pinned.current) el.scrollTop = el.scrollHeight;
     else if (prev.key === scrollKey && prev.first && prev.first !== first) el.scrollTop += el.scrollHeight - prev.height;
-    before.current = { key: scrollKey, first, height: el.scrollHeight };
+    before.current = { key: scrollKey, first, last: last?.id || '', height: el.scrollHeight };
   }, [messages, scrollKey]);
 
   useLayoutEffect(() => {
@@ -138,9 +162,14 @@ export function Timeline(props: TimelineProps) {
     target?.scrollIntoView({ block: 'center' });
   }, [highlight, scrollKey, messages.length > 0]);
 
+  useLayoutEffect(() => {
+    const line = !highlight && inner.current?.querySelector<HTMLElement>('.msg-rule.new');
+    if (line) toLine(line);
+  }, [scrollKey, messages.length > 0]);
+
   const byId = new Map(messages.map((m) => [m.id, m]));
   const visible = messages.filter((m) => !m.isHidden && m.type !== 'REACTION');
-  const firstNew = thread?.readTo ? visible.findIndex((m, i) => i > 0 && !m.isSender && m.timestamp > thread.readTo!) : -1;
+  const firstNew = thread?.readTo ? visible.findIndex((m, i) => i > 0 && !m.isSender && m.timestamp > thread.readTo!) : visible.findIndex((m) => m.id === props.firstNew);
 
   return (
     <div
@@ -148,7 +177,9 @@ export function Timeline(props: TimelineProps) {
       ref={box}
       onScroll={(e) => {
         const el = e.currentTarget;
-        pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        if (held.current && Math.abs(el.scrollTop - held.current.top) > 2) held.current = null;
+        pinned.current = !held.current && distance() < 80;
+        setAway(distance() > 300);
       }}
     >
       <HanziHover box={box} />
@@ -167,6 +198,11 @@ export function Timeline(props: TimelineProps) {
           );
         })}
       </div>
+      {away && (
+        <button type="button" className="msg-latest" aria-label="Go to newest message" title="Go to newest message" onClick={toLatest}>
+          <ArrowDown size={16} />
+        </button>
+      )}
     </div>
   );
 }

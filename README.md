@@ -28,7 +28,7 @@ A local-first web reader & editor for **Obsidian vaults**, **Clippings**, **Obsi
 In Server Mode on a Mac, Leaf Web also works as a browser home page:
 
 - **Home** shows today's daily note beside a panel with your calendar and all your messages. Show or hide the panel on any note, Base, or clipping with the button at the top right or `Cmd/Ctrl+J`.
-- **Messages** is an inbox for every account connected to [Beeper Desktop](https://www.beeper.com). Right-click a chat to mark it unread, pin, mute, archive, set a reminder, or move it to Low priority, and press Escape to close it. Point at Chinese text in a message to see the word's pinyin and meaning, character by character. The **Slack threads** tab keeps every thread, read or unread, with search and channel filters.
+- **Messages** is an inbox for every account connected to [Beeper Desktop](https://www.beeper.com). Right-click a chat to mark it unread, pin, mute, archive, set a reminder, or move it to Low priority, and press Escape to close it. A chat opens at its first unread message. Point at Chinese text in a message to see the word's pinyin and meaning, character by character. The **Slack threads** tab keeps every thread, read or unread, with search and channel filters.
 
 Setup:
 

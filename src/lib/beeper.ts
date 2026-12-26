@@ -31,6 +31,8 @@ export interface Message {
   senderID: string;
   senderName?: string;
   timestamp: string;
+  sortKey?: string;
+  isUnread?: boolean;
   type?: string;
   text?: string;
   isSender?: boolean;
@@ -54,6 +56,7 @@ export interface Chat {
   participants: { items: Person[]; total: number };
   lastActivity?: string;
   unreadCount: number;
+  lastReadMessageSortKey?: string;
   isMarkedUnread?: boolean;
   isMuted?: boolean;
   isPinned?: boolean;

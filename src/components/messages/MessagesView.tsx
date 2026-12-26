@@ -503,6 +503,10 @@ function useActions(setError: (message: string) => void) {
 const merge = (a: Message[], b: Message[]) =>
   [...new Map([...a, ...b].map((m) => [m.id, m])).values()].sort((x, y) => x.timestamp.localeCompare(y.timestamp));
 
+/** Past this many messages an unread backlog is skipped, and the chat opens at the newest message. */
+const BACKLOG = 500;
+const BACKLOG_MS = 3000;
+
 interface ChatPaneProps {
   chat: string;
   slackAccounts: Set<string>;
@@ -531,6 +535,11 @@ function ChatPane({ chat: id, slackAccounts, openThread, focus, onOpenThread, on
   /** Newest message already marked read. Marking read is itself a change, so this stops it repeating. */
   const readTo = useRef<string | null>(null);
   const markingRead = useRef<Promise<unknown> | null>(null);
+  /** The chat as it was when opened, before opening it marks it read. */
+  const atOpen = useRef<Chat | null>(null);
+  atOpen.current ??= chat;
+  const opened = useRef(false);
+  const [firstNew, setFirstNew] = useState<string | null>(null);
   useEffect(() => {
     reading.current = true;
     return () => {
@@ -543,10 +552,27 @@ function ChatPane({ chat: id, slackAccounts, openThread, focus, onOpenThread, on
     try {
       let page = await getBeeper<Page<Message>>('messages', { chat: id, slack: slack && '1' });
       let items = page.items;
-      while (focus && page.hasMore && page.oldestCursor && !items.some((m) => m.id === focus)) {
-        page = await getBeeper<Page<Message>>('messages', { chat: id, slack: slack && '1', cursor: page.oldestCursor });
-        items = [...page.items, ...items];
+      const loadBackTo = async (reached: () => boolean, more = () => true) => {
+        while (!reached() && page.hasMore && page.oldestCursor && more()) {
+          page = await getBeeper<Page<Message>>('messages', { chat: id, slack: slack && '1', cursor: page.oldestCursor });
+          items = [...page.items, ...items];
+        }
+        return reached() || !page.hasMore;
+      };
+      if (focus) await loadBackTo(() => items.some((m) => m.id === focus));
+      else if (!opened.current && atOpen.current?.unreadCount) {
+        const readKey = Number(atOpen.current.lastReadMessageSortKey || 0);
+        const latest = { page, items };
+        const deadline = Date.now() + BACKLOG_MS;
+        const found = await loadBackTo(
+          () => items.some((m) => Number(m.sortKey) <= readKey),
+          () => items.length < BACKLOG && Date.now() < deadline,
+        );
+        if (!found) ({ page, items } = latest);
+        else if (!opened.current)
+          setFirstNew(items.find((m) => m.isUnread && !m.isSender && !m.isHidden && m.type !== 'REACTION' && Number(m.sortKey) > readKey)?.id || null);
       }
+      opened.current = true;
       const from = items[0]?.timestamp || '';
       setMessages((old) => merge((old || []).filter((m) => m.timestamp < from), items));
       setCursor((old) => old ?? (page.hasMore ? page.oldestCursor || null : null));
@@ -663,6 +689,7 @@ function ChatPane({ chat: id, slackAccounts, openThread, focus, onOpenThread, on
         slack={slack}
         openThread={openThread}
         highlight={focus}
+        firstNew={firstNew}
         scrollKey={id}
         onReply={slack ? (m) => onOpenThread(m.id) : setQuote}
         onOpenThread={onOpenThread}

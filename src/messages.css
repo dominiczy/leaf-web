@@ -69,10 +69,12 @@
 .msg-head .msg-back { display: none; }
 .msg-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; }
 .msg-scroll > div { padding: 12px 0; }
+.msg-latest { position: sticky; bottom: 12px; display: grid; place-items: center; width: 32px; height: 32px; margin: -44px 14px 12px auto; border: 1px solid var(--border); border-radius: 50%; background: var(--bg-surface); color: inherit; box-shadow: var(--shadow-lg); cursor: pointer; }
 .msg-day { text-align: center; color: var(--text-muted); font-size: 12px; margin: 14px 0 6px; }
 .msg-rule { display: flex; align-items: center; gap: 10px; margin: 8px 16px; color: var(--text-muted); font-size: 12px; }
 .msg-rule::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
-.msg-rule.new { color: var(--accent-text); font-weight: 600; }
+/* Leaves the last read message in view above the line. */
+.msg-rule.new { scroll-margin-top: 72px; color: var(--accent-text); font-weight: 600; }
 .msg-rule.new::after { border-color: var(--accent); }
 .msg-notice { color: var(--text-muted); font-size: 12.5px; text-align: center; padding: 6px 16px; }
 
