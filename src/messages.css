@@ -83,6 +83,27 @@
 .msg-who b { font-weight: 600; }
 .msg-who time { margin-left: 6px; color: var(--text-muted); font-size: 12px; }
 .msg-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+::highlight(hanzi) { background-color: color-mix(in srgb, var(--accent) 28%, transparent); }
+.hanzi-card { position: fixed; z-index: 95; width: max-content; max-width: min(360px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: hidden; padding: 12px 14px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-lg); font-size: 13px; line-height: 1.4; pointer-events: none; }
+.hanzi-word { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0 6px; margin-bottom: 6px; }
+.hanzi-word span { display: grid; justify-items: center; font-size: 30px; line-height: 1.2; }
+.hanzi-word i { font-size: 13px; font-style: normal; font-weight: 500; }
+.hanzi-card small { display: block; color: var(--text-muted); font-size: 12px; }
+.hanzi-word small { margin: 0 0 6px 6px; font-size: 13px; }
+.hanzi-card dl { display: grid; gap: 8px; margin: 10px 0 0; padding-top: 10px; border-top: 1px solid var(--border-subtle); }
+.hanzi-card dl > div { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 8px; }
+.hanzi-card dt { font-size: 22px; line-height: 1.1; }
+.hanzi-card dd { margin: 0; }
+.hanzi-card b { font-weight: 600; }
+.tone-1 { color: #d5322b; }
+.tone-2 { color: #17852a; }
+.tone-3 { color: #2766dd; }
+.tone-4 { color: #9036d0; }
+.tone-5 { color: var(--text-secondary); }
+[data-theme='dark'] .tone-1 { color: #ff7a72; }
+[data-theme='dark'] .tone-2 { color: #5fc86d; }
+[data-theme='dark'] .tone-3 { color: #7aa9ff; }
+[data-theme='dark'] .tone-4 { color: #c98bf5; }
 .msg-text small { color: var(--text-muted); }
 .msg-text a { color: var(--accent-text); }
 .msg-text p, .msg-text ul, .msg-text ol { margin: 0; }
@@ -111,6 +132,9 @@
 .msg-replies > span:not(.msg-stack) { color: var(--text-muted); }
 .msg-actions { position: absolute; right: 14px; top: -13px; display: none; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-sm); z-index: 2; overflow: hidden; }
 .msg:hover .msg-actions, .msg:focus-within .msg-actions { display: flex; }
+/* The bar would cover the characters being pointed at; it shows beside the text instead. */
+.msg.has-hanzi .msg-text { width: fit-content; }
+.msg.has-hanzi:has(.msg-text:hover) .msg-actions:not(:focus-within) { display: none; }
 .msg-actions button { border: 0; background: none; padding: 4px 8px; color: var(--text-secondary); font-size: 12.5px; cursor: pointer; }
 .msg-actions button:hover { background: var(--bg-hover); color: var(--text-primary); }
 .bubbles .msg { grid-template-columns: 28px minmax(0, auto); justify-content: start; }

@@ -9,6 +9,7 @@ import {
   type Message,
   type Person,
 } from '../../lib/beeper';
+import { HAN, HanziHover } from './HanziHover';
 import { RichText } from './RichText';
 
 const COLORS = ['#3d6f8e', '#8a5a44', '#5b6b2f', '#7a4f7d', '#a3563b', '#2f7467', '#555f8f', '#8b6a1f'];
@@ -150,6 +151,7 @@ export function Timeline(props: TimelineProps) {
         pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
       }}
     >
+      <HanziHover box={box} />
       <div ref={inner}>
         {props.header}
         {visible.map((m, i) => {
@@ -192,7 +194,7 @@ function Row({ m, prev, quoted, people, slack, thread, openThread, highlight, on
     : clock(m.timestamp);
 
   return (
-    <div className={'msg' + (joined ? ' joined' : '') + (m.isSender ? ' mine' : '') + (highlight === m.id ? ' flash' : '')} data-id={m.id}>
+    <div className={'msg' + (joined ? ' joined' : '') + (m.isSender ? ' mine' : '') + (highlight === m.id ? ' flash' : '') + (HAN.test(m.text || '') ? ' has-hanzi' : '')} data-id={m.id}>
       {(slack || !m.isSender) && (joined ? <span /> : <Avatar id={m.senderID} name={name} img={person?.imgURL} />)}
       <div className="msg-body">
         {!joined && (

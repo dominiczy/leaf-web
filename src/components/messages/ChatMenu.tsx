@@ -19,6 +19,8 @@ export interface ChatAction {
 
 export const runChatAction = (chat: Chat, action: ChatAction) => postBeeper(action.path, { chat: chat.id, ...action.body });
 
+export const MARK_UNREAD: ChatAction = { path: 'chat/unread', body: {}, patch: { isMarkedUnread: true } };
+
 export const isUnread = (c: Chat) => c.unreadCount > 0 || !!c.isMarkedUnread;
 
 export function reminderAt(c: Chat): Date | null {
@@ -131,7 +133,7 @@ export function ChatMenu({ chat, at, onAction, onOpenInBeeper, onClose }: ChatMe
         <>
           {unread
             ? item(<MailOpen size={15} />, 'Mark as read', act({ path: 'chat/read', body: {}, patch: { unreadCount: 0, isMarkedUnread: false } }))
-            : item(<Mail size={15} />, 'Mark as unread', act({ path: 'chat/unread', body: {}, patch: { isMarkedUnread: true } }))}
+            : item(<Mail size={15} />, 'Mark as unread', act(MARK_UNREAD))}
           {chat.isPinned ? item(<PinOff size={15} />, 'Unpin', update({ isPinned: false })) : item(<Pin size={15} />, 'Pin', update({ isPinned: true }))}
           {chat.isMuted ? item(<Bell size={15} />, 'Unmute', update({ isMuted: false })) : item(<BellOff size={15} />, 'Mute', update({ isMuted: true }))}
           {reminder

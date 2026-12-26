@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useImperativeHandle, type MouseEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import {
   ago,
   BeeperError,
@@ -15,9 +15,9 @@ import {
   type Person,
   type SlackThread,
 } from '../../lib/beeper';
-import { Archive, ArrowLeft, CircleDot, Clock, Hash, Maximize2, MessagesSquare, MoreHorizontal, Pin } from 'lucide-react';
+import { ArrowLeft, Clock, Hash, Mail, Maximize2, MessagesSquare, MoreHorizontal, Pin } from 'lucide-react';
 import { useEscape } from '../../lib/useEscape';
-import { ChatMenu, isUnread, reminderAt, reminderText, runChatAction, type ChatAction, type MenuAt } from './ChatMenu';
+import { ChatMenu, isUnread, MARK_UNREAD, reminderAt, reminderText, runChatAction, type ChatAction, type MenuAt } from './ChatMenu';
 import { Composer } from './Composer';
 import { Avatar, Timeline } from './Timeline';
 import '../../messages.css';
@@ -64,6 +64,7 @@ export function MessagesView({ status, live, target, onNavigate }: MessagesViewP
   const { tab, chat, thread, focus } = target;
   const slackAccounts = useMemo(() => new Set(status.accounts.filter((a) => a.slack).map((a) => a.id)), [status.accounts]);
   const [channel, setChannel] = useState('');
+  const list = useRef<ChatListHandle>(null);
   useEscape(chat ? () => onNavigate(thread && tab !== 'threads' ? { tab, chat } : { tab }) : null);
   if (!status.connected) return <BeeperSetup status={status} />;
 
@@ -98,7 +99,7 @@ export function MessagesView({ status, live, target, onNavigate }: MessagesViewP
             onSelect={(t) => onNavigate({ tab, chat: t.chat, thread: t.root })}
           />
         ) : (
-          <ChatList key={tab} tab={tab} status={status} selected={chat} onSelect={(c) => onNavigate({ tab, chat: c.id })} onLeave={() => onNavigate({ tab })} />
+          <ChatList ref={list} key={tab} tab={tab} status={status} selected={chat} onSelect={(c) => onNavigate({ tab, chat: c.id })} onLeave={() => onNavigate({ tab })} />
         )}
         {note && <div className="msg-status">{note}</div>}
       </section>
@@ -126,6 +127,7 @@ export function MessagesView({ status, live, target, onNavigate }: MessagesViewP
               onNavigate({ tab: 'threads' });
             }}
             onClose={() => onNavigate({ tab })}
+            list={list}
           />
           {thread && <ThreadPane key={thread} chat={chat} root={thread} side onClose={() => onNavigate({ tab, chat })} />}
         </>
@@ -143,7 +145,7 @@ export interface SidebarScreen {
 }
 
 /** Chats and threads opened from the Home sidebar, stacked like screens on a phone. */
-export function SidebarMessages({ status, screens, onChange, onExpand }: { status: BeeperStatus; screens: SidebarScreen[]; onChange: (screens: SidebarScreen[]) => void; onExpand: (target: MessagesTarget) => void }) {
+export function SidebarMessages({ status, list, screens, onChange, onExpand }: { status: BeeperStatus; list: RefObject<ChatListHandle | null>; screens: SidebarScreen[]; onChange: (screens: SidebarScreen[]) => void; onExpand: (target: MessagesTarget) => void }) {
   const slackAccounts = useMemo(() => new Set(status.accounts.filter((a) => a.slack).map((a) => a.id)), [status.accounts]);
   const back = () => onChange(screens.slice(0, -1));
   const open = (screen: SidebarScreen) => onChange([...screens, screen]);
@@ -195,6 +197,7 @@ export function SidebarMessages({ status, screens, onChange, onExpand }: { statu
             onThreadList={() => open({ channel: chat })}
             onClose={back}
             onExpand={() => onExpand({ tab: 'inbox', chat, focus })}
+            list={list}
           />
         )}
       </div>
@@ -210,7 +213,13 @@ function IconButton({ label, onClick, children }: { label: string; onClick: (e: 
   );
 }
 
-export function ChatList({ tab, status, selected, onSelect, onLeave }: { tab: MessagesTab; status: BeeperStatus; selected?: string; onSelect: (c: Chat) => void; /** Close the selected chat. */ onLeave?: () => void }) {
+/** Lets an open chat make a change through the list, which shows it at once and reports any failure. */
+export interface ChatListHandle {
+  /** The request waits for `after`, so it cannot be overtaken by one already on its way. */
+  act: (chat: Chat, action: ChatAction, after?: Promise<unknown> | null) => void;
+}
+
+export function ChatList({ ref, tab, status, selected, onSelect, onLeave }: { ref?: Ref<ChatListHandle>; tab: MessagesTab; status: BeeperStatus; selected?: string; onSelect: (c: Chat) => void; /** Close the selected chat. */ onLeave?: () => void }) {
   const [text, setText] = useState('');
   const [account, setAccount] = useState('');
   const [chats, setChats] = useState<Chat[] | null>(null);
@@ -258,11 +267,12 @@ export function ChatList({ tab, status, selected, onSelect, onLeave }: { tab: Me
   };
 
   const [menu, setMenu] = useState<{ chat: Chat; at: MenuAt } | null>(null);
-  const act = async (c: Chat, action: ChatAction) => {
+  const act = async (c: Chat, action: ChatAction, after?: Promise<unknown> | null) => {
     // An open chat marks itself read, so close it before marking it unread.
     if (c.id === selected && (action.moves || action.patch.isMarkedUnread)) onLeave?.();
     setChats((old) => old && (action.moves && !text ? old.filter((x) => x.id !== c.id) : old.map((x) => (x.id === c.id ? { ...x, ...action.patch } : x))));
     try {
+      await after;
       await runChatAction(c, action);
       if (!text) await load(null, expanded.current);
     } catch (err) {
@@ -270,6 +280,8 @@ export function ChatList({ tab, status, selected, onSelect, onLeave }: { tab: Me
       setError(errorText(err));
     }
   };
+
+  useImperativeHandle(ref, () => ({ act: (c, action, after) => void act(c, action, after) }));
 
   const slackCount = status.accounts.filter((a) => a.slack).length;
   return (
@@ -499,11 +511,12 @@ interface ChatPaneProps {
   onOpenThread: (root: string) => void;
   onThreadList: () => void;
   onClose: () => void;
+  list: RefObject<ChatListHandle | null>;
   /** Set in the Home sidebar, where the header uses icons to fit. */
   onExpand?: () => void;
 }
 
-function ChatPane({ chat: id, slackAccounts, openThread, focus, onOpenThread, onThreadList, onClose, onExpand }: ChatPaneProps) {
+function ChatPane({ chat: id, slackAccounts, openThread, focus, onOpenThread, onThreadList, onClose, list, onExpand }: ChatPaneProps) {
   const { chat, people, error: chatError } = useChat(id);
   const [messages, setMessages] = useState<Message[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -517,6 +530,7 @@ function ChatPane({ chat: id, slackAccounts, openThread, focus, onOpenThread, on
   const reading = useRef(true);
   /** Newest message already marked read. Marking read is itself a change, so this stops it repeating. */
   const readTo = useRef<string | null>(null);
+  const markingRead = useRef<Promise<unknown> | null>(null);
   useEffect(() => {
     reading.current = true;
     return () => {
@@ -539,7 +553,9 @@ function ChatPane({ chat: id, slackAccounts, openThread, focus, onOpenThread, on
       const newest = items[items.length - 1]?.id || '';
       if (document.hasFocus() && reading.current && newest !== readTo.current) {
         readTo.current = newest;
-        await postBeeper('chat/read', { chat: id }).catch((err) => {
+        const request = postBeeper('chat/read', { chat: id });
+        markingRead.current = request.catch(() => null);
+        await request.catch((err) => {
           readTo.current = null;
           throw err;
         });
@@ -565,14 +581,16 @@ function ChatPane({ chat: id, slackAccounts, openThread, focus, onOpenThread, on
     }
   };
 
-  const archived = !!chat?.isArchived;
-  const act = async (action: ChatAction) => {
-    if (action.patch.isMarkedUnread) reading.current = false;
-    const done = chat && (await attempt(runChatAction(chat, action)));
-    if (done && (action.moves || action.patch.isMarkedUnread)) onClose();
-    else reading.current = true;
+  const leaveUnread = () => {
+    if (!chat) return;
+    reading.current = false;
+    onClose();
+    list.current?.act(chat, MARK_UNREAD, markingRead.current);
   };
-  const archive = () => act({ path: 'chat/update', body: { isArchived: !archived }, patch: {}, moves: true });
+  const act = async (action: ChatAction) => {
+    if (action.patch.isMarkedUnread) return leaveUnread();
+    if (chat && (await attempt(runChatAction(chat, action))) && action.moves) onClose();
+  };
   const more = (
     <IconButton label="Chat options" onClick={(e) => setMenu(below(e))}>
       <MoreHorizontal size={16} />
@@ -583,9 +601,14 @@ function ChatPane({ chat: id, slackAccounts, openThread, focus, onOpenThread, on
     <div className="msg-pane msg-first">
       <header className="msg-head">
         {onExpand ? (
-          <IconButton label="Back" onClick={onClose}>
-            <ArrowLeft size={17} />
-          </IconButton>
+          <>
+            <IconButton label="Back" onClick={onClose}>
+              <ArrowLeft size={17} />
+            </IconButton>
+            <IconButton label="Mark as unread and go back" onClick={leaveUnread}>
+              <Mail size={16} />
+            </IconButton>
+          </>
         ) : (
           <button type="button" className="btn btn-ghost btn-sm msg-back" onClick={onClose}>
             Back
@@ -602,9 +625,6 @@ function ChatPane({ chat: id, slackAccounts, openThread, focus, onOpenThread, on
                 <MessagesSquare size={16} />
               </IconButton>
             )}
-            <IconButton label={archived ? 'Unarchive' : 'Archive'} onClick={() => void archive()}>
-              <Archive size={16} />
-            </IconButton>
             {more}
             <IconButton label="Open full screen" onClick={onExpand}>
               <Maximize2 size={15} />
@@ -617,8 +637,8 @@ function ChatPane({ chat: id, slackAccounts, openThread, focus, onOpenThread, on
                 Threads
               </button>
             )}
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void archive()}>
-              {archived ? 'Unarchive' : 'Archive'}
+            <button type="button" className="btn btn-ghost btn-sm" onClick={leaveUnread}>
+              Mark unread
             </button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => void attempt(postBeeper('focus', { chat: id }))}>
               Open in Beeper
@@ -717,9 +737,14 @@ function ThreadPane({ chat: id, root, side, onClose, onViewInChannel, onExpand }
     <aside className={'msg-pane' + (side ? ' msg-second' : '')} aria-label="Thread">
       <header className="msg-head">
         {onExpand ? (
-          <IconButton label="Back" onClick={onClose}>
-            <ArrowLeft size={17} />
-          </IconButton>
+          <>
+            <IconButton label="Back" onClick={onClose}>
+              <ArrowLeft size={17} />
+            </IconButton>
+            <IconButton label="Mark as unread and go back" onClick={() => void markUnread()}>
+              <Mail size={16} />
+            </IconButton>
+          </>
         ) : (
           <button type="button" className="btn btn-ghost btn-sm msg-back" onClick={onClose}>
             Back
@@ -736,9 +761,6 @@ function ThreadPane({ chat: id, root, side, onClose, onViewInChannel, onExpand }
                 <Hash size={16} />
               </IconButton>
             )}
-            <IconButton label="Mark unread" onClick={() => void markUnread()}>
-              <CircleDot size={16} />
-            </IconButton>
             <IconButton label="Open full screen" onClick={onExpand}>
               <Maximize2 size={15} />
             </IconButton>
