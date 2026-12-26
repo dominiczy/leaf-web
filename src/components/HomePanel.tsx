@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { BeeperStatus } from '../lib/beeper';
-import { BeeperSetup, ChatList, SidebarMessages, type MessagesTarget, type SidebarScreen } from './messages/MessagesView';
+import { BeeperSetup, ChatList, SidebarMessages, type ChatListHandle, type MessagesTarget, type SidebarScreen } from './messages/MessagesView';
 
 interface CalendarEvent {
   id: string;
@@ -38,6 +38,7 @@ function Section({ title, className = '', action, children }: { title: string; c
 
 export function HomePanel({ today, status, screens, onScreens, onOpenMessages }: HomePanelProps) {
   const connected = !!status?.connected;
+  const list = useRef<ChatListHandle>(null);
 
   return (
     <aside className="home-panel" aria-label="Today at a glance">
@@ -54,7 +55,7 @@ export function HomePanel({ today, status, screens, onScreens, onOpenMessages }:
               </button>
             }
           >
-            <ChatList tab="inbox" status={status} onSelect={(c) => onScreens([{ chat: c.id }])} />
+            <ChatList ref={list} tab="inbox" status={status} onSelect={(c) => onScreens([{ chat: c.id }])} />
           </Section>
         ) : (
           <Section title="Messages">
@@ -62,7 +63,7 @@ export function HomePanel({ today, status, screens, onScreens, onOpenMessages }:
           </Section>
         ))}
       </div>
-      {status && connected && <SidebarMessages status={status} screens={screens} onChange={onScreens} onExpand={onOpenMessages} />}
+      {status && connected && <SidebarMessages status={status} list={list} screens={screens} onChange={onScreens} onExpand={onOpenMessages} />}
     </aside>
   );
 }
