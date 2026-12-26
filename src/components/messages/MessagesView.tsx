@@ -542,7 +542,23 @@ function ChatPane({ chat: id, slackAccounts, openThread, focus, onOpenThread, on
   const known = useRef(messages);
   known.current = messages;
   const [error, setError] = useState('');
-  const { attempt, onReact, onOpenInBeeper } = useActions(setError);
+  const { attempt, onOpenInBeeper } = useActions(setError);
+  /** Shown straight away, since a refresh only covers the newest messages. */
+  const showReaction = (m: Message, key: string, remove: boolean) => {
+    const self = chat?.participants.items.find((p) => p.isSelf)?.id || '';
+    setMessages((old) =>
+      (old || []).map((x) => {
+        if (x.id !== m.id) return x;
+        const others = (x.reactions || []).filter((r) => r.participantID !== self || r.reactionKey !== key);
+        const imgURL = x.reactions?.find((r) => r.reactionKey === key)?.imgURL;
+        return { ...x, reactions: remove ? others : [...others, { reactionKey: key, participantID: self, imgURL }] };
+      }),
+    );
+  };
+  const onReact = async (m: Message, key: string, remove: boolean) => {
+    showReaction(m, key, remove);
+    if (!(await attempt(postBeeper('react', { chat: id, id: m.id, key, remove })))) showReaction(m, key, !remove);
+  };
   const slack = !!chat && slackAccounts.has(chat.accountID);
   const loaded = !!chat;
   const [menu, setMenu] = useState<MenuAt | null>(null);
@@ -720,7 +736,7 @@ function ChatPane({ chat: id, slackAccounts, openThread, focus, onOpenThread, on
         scrollKey={id}
         onReply={slack ? (m) => onOpenThread(m.id) : setQuote}
         onOpenThread={onOpenThread}
-        onReact={onReact}
+        onReact={(m, key, remove) => void onReact(m, key, remove)}
         onOpenInBeeper={onOpenInBeeper}
         header={
           !messages ? (
