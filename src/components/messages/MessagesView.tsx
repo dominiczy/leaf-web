@@ -19,6 +19,7 @@ import { ArrowLeft, Clock, Hash, Mail, Maximize2, MessagesSquare, MoreHorizontal
 import { useEscape } from '../../lib/useEscape';
 import { ChatMenu, isUnread, MARK_UNREAD, reminderAt, reminderText, runChatAction, type ChatAction, type MenuAt } from './ChatMenu';
 import { Composer } from './Composer';
+import { alreadyShown, useShown } from './shown';
 import { Avatar, Timeline } from './Timeline';
 import '../../messages.css';
 
@@ -466,7 +467,8 @@ export function ThreadRow({ thread: t, selected, onSelect }: { thread: SlackThre
 }
 
 function useChat(id: string) {
-  const [chat, setChat] = useState<Chat | null>(null);
+  const [chat, setChat] = useState(() => alreadyShown<Chat | null>('chat ' + id) ?? null);
+  useShown('chat ' + id, chat);
   const [error, setError] = useState('');
   const current = useRef(id);
   current.current = id;
@@ -509,6 +511,13 @@ const merge = (a: Message[], b: Message[]) =>
 const BACKLOG = 500;
 const BACKLOG_MS = 3000;
 
+interface ShownChat {
+  messages: Message[] | null;
+  cursor: string | null;
+  quote: Message | null;
+  firstNew: string | null;
+}
+
 interface ChatPaneProps {
   chat: string;
   slackAccounts: Set<string>;
@@ -524,9 +533,14 @@ interface ChatPaneProps {
 
 function ChatPane({ chat: id, slackAccounts, openThread, focus, onOpenThread, onThreadList, onClose, list, onExpand }: ChatPaneProps) {
   const { chat, people, error: chatError } = useChat(id);
-  const [messages, setMessages] = useState<Message[] | null>(null);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [quote, setQuote] = useState<Message | null>(null);
+  const [carried] = useState(() => alreadyShown<ShownChat>(id));
+  const [messages, setMessages] = useState<Message[] | null>(carried?.messages ?? null);
+  const [cursor, setCursor] = useState<string | null>(carried?.cursor ?? null);
+  const [quote, setQuote] = useState<Message | null>(carried?.quote ?? null);
+  const [firstNew, setFirstNew] = useState<string | null>(carried?.firstNew ?? null);
+  useShown<ShownChat>(id, { messages, cursor, quote, firstNew });
+  const known = useRef(messages);
+  known.current = messages;
   const [error, setError] = useState('');
   const { attempt, onReact, onOpenInBeeper } = useActions(setError);
   const slack = !!chat && slackAccounts.has(chat.accountID);
@@ -540,8 +554,7 @@ function ChatPane({ chat: id, slackAccounts, openThread, focus, onOpenThread, on
   /** The chat as it was when opened, before opening it marks it read. */
   const atOpen = useRef<Chat | null>(null);
   atOpen.current ??= chat;
-  const opened = useRef(false);
-  const [firstNew, setFirstNew] = useState<string | null>(null);
+  const opened = useRef(!!messages);
   useEffect(() => {
     reading.current = true;
     return () => {
@@ -561,7 +574,16 @@ function ChatPane({ chat: id, slackAccounts, openThread, focus, onOpenThread, on
         }
         return reached() || !page.hasMore;
       };
-      if (focus) await loadBackTo(() => items.some((m) => m.id === focus));
+      const had = known.current || [];
+      let joined = true;
+      if (had.length) {
+        const newest = had[had.length - 1].timestamp;
+        joined = await loadBackTo(
+          () => items.some((m) => m.timestamp <= newest),
+          () => items.length < BACKLOG,
+        );
+      }
+      if (focus && !had.some((m) => m.id === focus)) await loadBackTo(() => items.some((m) => m.id === focus));
       else if (!opened.current && atOpen.current?.unreadCount) {
         const { unreadCount, lastReadMessageSortKey } = atOpen.current;
         const readKey = Number(lastReadMessageSortKey || 0);
@@ -578,8 +600,9 @@ function ChatPane({ chat: id, slackAccounts, openThread, focus, onOpenThread, on
       }
       opened.current = true;
       const from = items[0]?.timestamp || '';
-      setMessages((old) => merge((old || []).filter((m) => m.timestamp < from), items));
-      setCursor((old) => old ?? (page.hasMore ? page.oldestCursor || null : null));
+      setMessages((old) => merge(joined ? (old || []).filter((m) => m.timestamp < from) : [], items));
+      if (!had.length || !joined || from < had[0].timestamp) setCursor(page.hasMore ? page.oldestCursor || null : null);
+      setError('');
       const newest = items[items.length - 1]?.id || '';
       if (document.hasFocus() && reading.current && newest !== readTo.current) {
         readTo.current = newest;
@@ -728,10 +751,12 @@ function ChatPane({ chat: id, slackAccounts, openThread, focus, onOpenThread, on
 
 function ThreadPane({ chat: id, root, side, onClose, onViewInChannel, onExpand }: { chat: string; root: string; side?: boolean; onClose: () => void; onViewInChannel?: () => void; onExpand?: () => void }) {
   const { chat, people, error: chatError } = useChat(id);
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [readTo, setReadTo] = useState<string | null>(null);
+  const [carried] = useState(() => alreadyShown<{ messages: Message[]; readTo: string | null }>(id + root));
+  const [messages, setMessages] = useState<Message[]>(carried?.messages ?? []);
+  const [readTo, setReadTo] = useState<string | null>(carried?.readTo ?? null);
+  useShown(id + root, { messages, readTo });
   const [error, setError] = useState('');
-  const opened = useRef(false);
+  const opened = useRef(messages.length > 0);
   const { attempt, onReact, onOpenInBeeper } = useActions(setError);
 
   const refresh = useCallback(async () => {
