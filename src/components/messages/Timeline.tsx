@@ -1,5 +1,5 @@
-import { ArrowDown } from 'lucide-react';
-import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { ArrowDown, ExternalLink, Reply } from 'lucide-react';
+import { Fragment, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import {
   ago,
   assetUrl,
@@ -108,6 +108,28 @@ export interface TimelineProps {
   onOpenInBeeper: (m: Message) => void;
 }
 
+const TALL = 90;
+
+/** On a tall message, moves the actions to whichever visible end is nearer the pointer. */
+function placeActions(e: PointerEvent<HTMLElement>) {
+  const target = e.target as Element;
+  const row = target.closest<HTMLElement>('.msg');
+  if (!row || target.closest('.msg-actions')) return;
+  const bar = row.querySelector<HTMLElement>('.msg-actions')!;
+  const { top, bottom, height } = row.getBoundingClientRect();
+  const tall = height > TALL;
+  row.toggleAttribute('data-tall', tall);
+  if (!tall) {
+    bar.style.top = '';
+    return;
+  }
+  const view = e.currentTarget.getBoundingClientRect();
+  const middle = (Math.max(top, view.top) + Math.min(bottom, view.bottom)) / 2;
+  const size = bar.offsetHeight;
+  const at = e.clientY > middle ? Math.min(bottom - 6, view.bottom - size - 4) : Math.max(top - size + 6, view.top + 4);
+  bar.style.top = at - top + 'px';
+}
+
 /** Where the reader is: at the newest message, or at a message some way down the view. */
 interface Spot {
   pinned: boolean;
@@ -170,7 +192,7 @@ export function Timeline(props: TimelineProps) {
   }, [scrollKey]);
 
   useLayoutEffect(() => {
-    const last = messages[messages.length - 1];
+    const last = visible[visible.length - 1];
     if (newest.current && last && last.id !== newest.current && last.isSender) spot.current.pinned = true;
     newest.current = last?.id || '';
     settle();
@@ -196,6 +218,7 @@ export function Timeline(props: TimelineProps) {
     <div
       className={'msg-scroll' + (slack ? '' : ' bubbles')}
       ref={box}
+      onPointerMove={placeActions}
       onScroll={(e) => {
         setAway(distance() > 300);
         if (Math.abs(e.currentTarget.scrollTop - placed.current) <= 2) return;
@@ -306,12 +329,12 @@ function Row({ m, prev, quoted, people, slack, thread, openThread, highlight, on
           </button>
         ))}
         {onReply && (
-          <button type="button" onClick={() => onReply(m)}>
-            {slack ? 'Reply in thread' : 'Reply'}
+          <button type="button" title={slack ? 'Reply in thread' : 'Reply'} aria-label={slack ? 'Reply in thread' : 'Reply'} onClick={() => onReply(m)}>
+            <Reply size={15} />
           </button>
         )}
-        <button type="button" onClick={() => onOpenInBeeper(m)}>
-          Open in Beeper
+        <button type="button" title="Open in Beeper" aria-label="Open in Beeper" onClick={() => onOpenInBeeper(m)}>
+          <ExternalLink size={14} />
         </button>
       </div>
     </div>
