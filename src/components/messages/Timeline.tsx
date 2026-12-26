@@ -12,6 +12,7 @@ import {
 } from '../../lib/beeper';
 import { HAN, HanziHover } from './HanziHover';
 import { RichText } from './RichText';
+import { alreadyShown, useShown } from './shown';
 
 const COLORS = ['#3d6f8e', '#8a5a44', '#5b6b2f', '#7a4f7d', '#a3563b', '#2f7467', '#555f8f', '#8b6a1f'];
 const NETWORKS: [RegExp, string, string][] = [
@@ -107,65 +108,85 @@ export interface TimelineProps {
   onOpenInBeeper: (m: Message) => void;
 }
 
+/** Where the reader is: at the newest message, or at a message some way down the view. */
+interface Spot {
+  pinned: boolean;
+  anchor: { id: string; top: number } | null;
+}
+
 export function Timeline(props: TimelineProps) {
   const { messages, slack, thread, scrollKey, highlight } = props;
   const box = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
-  const pinned = useRef(true);
-  const before = useRef({ key: '', first: '', last: '', height: 0 });
-  /** The "New" line, held in place while content above it loads, until the reader scrolls. */
-  const held = useRef<{ line: HTMLElement; top: number } | null>(null);
+  const [carried] = useState(() => alreadyShown<Spot>('spot ' + scrollKey));
+  const spot = useRef<Spot>(carried ? { ...carried } : { pinned: true, anchor: null });
+  useShown('spot ' + scrollKey, spot.current);
+  /** Where the last programmatic scroll ended, to tell it from the reader's own. */
+  const placed = useRef(-1);
+  const newest = useRef('');
+  const reached = useRef(carried ? highlight : null);
   const [away, setAway] = useState(false);
+  const empty = messages.length === 0;
 
   const distance = () => box.current!.scrollHeight - box.current!.scrollTop - box.current!.clientHeight;
+  /** Puts the reader back where they were after the content or the width changes. */
+  const settle = () => {
+    const el = box.current!;
+    const { pinned, anchor } = spot.current;
+    if (pinned) el.scrollTop = el.scrollHeight;
+    else if (anchor) {
+      const row = inner.current!.querySelector('[data-id="' + CSS.escape(anchor.id) + '"]');
+      if (row) el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - anchor.top;
+    }
+    placed.current = el.scrollTop;
+    setAway(distance() > 300);
+  };
+  const remember = (pinned: boolean) => {
+    const { top, bottom } = box.current!.getBoundingClientRect();
+    let anchor: Spot['anchor'] = null;
+    for (const row of inner.current!.querySelectorAll<HTMLElement>('[data-id]')) {
+      const at = row.getBoundingClientRect().top - top;
+      if (anchor && at >= bottom - top) break;
+      anchor = { id: row.dataset.id!, top: at };
+      if (at >= 0) break;
+    }
+    Object.assign(spot.current, { pinned, anchor });
+  };
+  const goTo = (target: Element, block: ScrollLogicalPosition) => {
+    target.scrollIntoView({ block });
+    remember(false);
+    placed.current = box.current!.scrollTop;
+  };
   const toLatest = () => {
-    held.current = null;
-    pinned.current = true;
-    box.current!.scrollTop = box.current!.scrollHeight;
-  };
-  const toLine = (line: HTMLElement) => {
-    const el = box.current!;
-    line.scrollIntoView({ block: 'start' });
-    held.current = { line, top: el.scrollTop };
-    pinned.current = false;
+    spot.current.pinned = true;
+    settle();
   };
 
-  // Stay at the newest message while content loads, unless the reader has scrolled up.
   useLayoutEffect(() => {
-    const el = box.current!;
-    pinned.current = !highlight;
-    held.current = null;
-    const observer = new ResizeObserver(() => {
-      if (held.current) toLine(held.current.line);
-      else if (pinned.current) el.scrollTop = el.scrollHeight;
-      setAway(distance() > 300);
-    });
+    const observer = new ResizeObserver(settle);
     observer.observe(inner.current!);
-    observer.observe(el);
+    observer.observe(box.current!);
     return () => observer.disconnect();
-  }, [scrollKey, highlight]);
+  }, [scrollKey]);
 
   useLayoutEffect(() => {
-    const el = box.current!;
-    const first = messages[0]?.id || '';
     const last = messages[messages.length - 1];
-    const prev = before.current;
-    if (prev.key === scrollKey && prev.last && last && prev.last !== last.id && last.isSender) toLatest();
-    if (pinned.current) el.scrollTop = el.scrollHeight;
-    else if (prev.key === scrollKey && prev.first && prev.first !== first) el.scrollTop += el.scrollHeight - prev.height;
-    before.current = { key: scrollKey, first, last: last?.id || '', height: el.scrollHeight };
+    if (newest.current && last && last.id !== newest.current && last.isSender) spot.current.pinned = true;
+    newest.current = last?.id || '';
+    settle();
   }, [messages, scrollKey]);
 
   useLayoutEffect(() => {
-    if (!highlight) return;
-    const target = [...(inner.current?.querySelectorAll<HTMLElement>('[data-id]') || [])].find((n) => n.dataset.id === highlight);
-    target?.scrollIntoView({ block: 'center' });
-  }, [highlight, scrollKey, messages.length > 0]);
+    if (empty || reached.current === highlight) return;
+    reached.current = highlight;
+    const target = highlight && inner.current!.querySelector('[data-id="' + CSS.escape(highlight) + '"]');
+    if (target) goTo(target, 'center');
+  }, [highlight, scrollKey, empty]);
 
   useLayoutEffect(() => {
-    const line = !highlight && inner.current?.querySelector<HTMLElement>('.msg-rule.new');
-    if (line) toLine(line);
-  }, [scrollKey, messages.length > 0]);
+    const line = !carried && !highlight && inner.current!.querySelector('.msg-rule.new');
+    if (line) goTo(line, 'start');
+  }, [scrollKey, empty]);
 
   const byId = new Map(messages.map((m) => [m.id, m]));
   const visible = messages.filter((m) => !m.isHidden && m.type !== 'REACTION');
@@ -176,10 +197,10 @@ export function Timeline(props: TimelineProps) {
       className={'msg-scroll' + (slack ? '' : ' bubbles')}
       ref={box}
       onScroll={(e) => {
-        const el = e.currentTarget;
-        if (held.current && Math.abs(el.scrollTop - held.current.top) > 2) held.current = null;
-        pinned.current = !held.current && distance() < 80;
         setAway(distance() > 300);
+        if (Math.abs(e.currentTarget.scrollTop - placed.current) <= 2) return;
+        placed.current = -1;
+        remember(distance() < 80);
       }}
     >
       <HanziHover box={box} />
