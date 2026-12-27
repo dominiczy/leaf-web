@@ -11,20 +11,11 @@ import {
   type Person,
 } from '../../lib/beeper';
 import { HAN, HanziHover } from './HanziHover';
+import { NetworkLogo } from './NetworkLogo';
 import { RichText } from './RichText';
 import { alreadyShown, useShown } from './shown';
 
 const COLORS = ['#3d6f8e', '#8a5a44', '#5b6b2f', '#7a4f7d', '#a3563b', '#2f7467', '#555f8f', '#8b6a1f'];
-const NETWORKS: [RegExp, string, string][] = [
-  [/slack/i, 'S', '#611f69'],
-  [/whatsapp/i, 'W', '#1b8a4b'],
-  [/signal/i, 'Si', '#3a63d8'],
-  [/linkedin/i, 'in', '#0a66c2'],
-  [/twitter|^x$/i, 'X', '#111111'],
-  [/wechat/i, '微', '#07843f'],
-  [/telegram/i, 'T', '#2481b8'],
-  [/imessage/i, 'i', '#2c7a33'],
-];
 
 export function Avatar({ id, name, img, network, small }: { id: string; name?: string; img?: string; network?: string; small?: boolean }) {
   let hash = 0;
@@ -37,18 +28,13 @@ export function Avatar({ id, name, img, network, small }: { id: string; name?: s
     .join('')
     .toUpperCase();
   const src = assetUrl(img);
-  const badge = network && (NETWORKS.find(([re]) => re.test(network)) || [null, network[0], '#5d6662']);
   return (
     <span className={'msg-face' + (small ? ' small' : '')} title={small ? name : undefined}>
       <span className="msg-avatar" style={{ background: COLORS[hash % COLORS.length] }} aria-hidden="true">
         {letters}
         {src && <img src={src} alt="" loading="lazy" onError={(e) => (e.currentTarget.hidden = true)} />}
       </span>
-      {badge && (
-        <span className="msg-network" style={{ background: badge[2] as string }} title={network}>
-          {badge[1] as string}
-        </span>
-      )}
+      {network && <NetworkLogo network={network} />}
     </span>
   );
 }

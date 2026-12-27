@@ -54,7 +54,8 @@
 .msg-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .msg-face.small { width: 20px; height: 20px; }
 .msg-face.small .msg-avatar { border-radius: 5px; font-size: 9px; }
-.msg-network { position: absolute; right: -6px; bottom: -5px; min-width: 14px; height: 14px; box-sizing: content-box; border: 2px solid var(--bg-sidebar); border-radius: 6px; color: #fff; font-size: 9px; font-weight: 700; line-height: 14px; text-align: center; }
+.msg-network { position: absolute; right: -6px; bottom: -5px; width: 16px; height: 16px; box-sizing: content-box; border: 2px solid var(--bg-sidebar); border-radius: 7px; background: #5d6662; color: #fff; font-size: 9px; font-weight: 700; line-height: 16px; text-align: center; overflow: hidden; }
+.msg-network svg { display: block; width: 100%; height: 100%; }
 .msg-stack { display: inline-flex; gap: 2px; flex: none; }
 
 .main-pane[hidden] { display: none; }
