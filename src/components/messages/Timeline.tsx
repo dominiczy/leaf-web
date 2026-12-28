@@ -12,6 +12,7 @@ import {
 } from '../../lib/beeper';
 import { HAN, HanziHover } from './HanziHover';
 import { NetworkLogo } from './NetworkLogo';
+import { PhotoViewer, type Photo } from './PhotoViewer';
 import { RichText } from './RichText';
 import { alreadyShown, useShown } from './shown';
 
@@ -50,13 +51,15 @@ function dayLabel(ts: string) {
   return date.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
 }
 
-function AttachmentView({ a }: { a: Attachment }) {
-  const src = assetUrl(/^(mxc|localmxc):/.test(a.id || '') ? a.id : a.srcURL, a.fileName);
+const attachmentUrl = (a: Attachment) => assetUrl(/^(mxc|localmxc):/.test(a.id || '') ? a.id : a.srcURL, a.fileName);
+
+function AttachmentView({ a, onOpen }: { a: Attachment; onOpen: (src: string) => void }) {
+  const src = attachmentUrl(a);
   if (!src) return <span className="msg-file">{a.fileName || 'Attachment (open in Beeper)'}</span>;
   if (a.type === 'img') {
     const { width, height } = a.size || {};
     return (
-      <a href={src} target="_blank" rel="noreferrer">
+      <button type="button" className="msg-photo" aria-label="View photo" onClick={() => onOpen(src)}>
         <img
           className="msg-media"
           src={src}
@@ -64,7 +67,7 @@ function AttachmentView({ a }: { a: Attachment }) {
           loading="lazy"
           style={width && height ? { aspectRatio: width + ' / ' + height, width: Math.min(360, width, (320 * width) / height) } : undefined}
         />
-      </a>
+      </button>
     );
   }
   if (a.type === 'video') return <video className="msg-media" src={src} controls preload="none" poster={assetUrl(a.posterImg)} />;
@@ -74,6 +77,19 @@ function AttachmentView({ a }: { a: Attachment }) {
       {a.fileName || 'Download file'}
     </a>
   );
+}
+
+/** The photos to move through while `open` is shown. Stickers are left out, unless one was opened. */
+function photosIn(messages: Message[], people: Map<string, Person>, open: string): Photo[] {
+  const photos = new Map<string, Photo>();
+  for (const m of messages)
+    for (const a of m.attachments || []) {
+      const src = a.type === 'img' && attachmentUrl(a);
+      if (!src || photos.has(src) || (a.isSticker && src !== open)) continue;
+      const sender = m.isSender ? 'You' : people.get(m.senderID)?.fullName || m.senderName || 'Unknown';
+      photos.set(src, { src, fileName: a.fileName, sender, when: dayLabel(m.timestamp) + ', ' + clock(m.timestamp) });
+    }
+  return [...photos.values()];
 }
 
 export interface TimelineProps {
@@ -134,6 +150,7 @@ export function Timeline(props: TimelineProps) {
   const newest = useRef('');
   const reached = useRef(carried ? highlight : null);
   const [away, setAway] = useState(false);
+  const [openPhoto, setOpenPhoto] = useState<string | null>(null);
   const empty = messages.length === 0;
 
   const distance = () => box.current!.scrollHeight - box.current!.scrollTop - box.current!.clientHeight;
@@ -222,7 +239,7 @@ export function Timeline(props: TimelineProps) {
             <Fragment key={m.id}>
               {newDay && <div className="msg-day">{dayLabel(m.timestamp)}</div>}
               {i === firstNew && <div className="msg-rule new">New</div>}
-              <Row m={m} prev={newDay || i === firstNew ? undefined : prev} quoted={m.linkedMessageID ? byId.get(m.linkedMessageID) : undefined} {...props} />
+              <Row m={m} prev={newDay || i === firstNew ? undefined : prev} quoted={m.linkedMessageID ? byId.get(m.linkedMessageID) : undefined} {...props} onOpenPhoto={setOpenPhoto} />
               {thread && i === 0 && <div className="msg-rule">{plural(visible.length - 1, 'reply', 'replies')}</div>}
             </Fragment>
           );
@@ -233,11 +250,12 @@ export function Timeline(props: TimelineProps) {
           <ArrowDown size={16} />
         </button>
       )}
+      {openPhoto && <PhotoViewer photos={photosIn(visible, props.people, openPhoto)} src={openPhoto} onShow={setOpenPhoto} onClose={() => setOpenPhoto(null)} />}
     </div>
   );
 }
 
-function Row({ m, prev, quoted, people, slack, thread, openThread, highlight, onReply, onOpenThread, onReact, onOpenInBeeper }: TimelineProps & { m: Message; prev?: Message; quoted?: Message }) {
+function Row({ m, prev, quoted, people, slack, thread, openThread, highlight, onReply, onOpenThread, onReact, onOpenInBeeper, onOpenPhoto }: TimelineProps & { m: Message; prev?: Message; quoted?: Message; onOpenPhoto: (src: string) => void }) {
   if (m.type === 'NOTICE') return <div className="msg-notice">{messageText(m)}</div>;
   const person = people.get(m.senderID);
   const name = person?.fullName || m.senderName || 'Unknown';
@@ -284,7 +302,7 @@ function Row({ m, prev, quoted, people, slack, thread, openThread, highlight, on
             </div>
           )
         )}
-        {m.attachments?.map((a, i) => <AttachmentView key={a.id || i} a={a} />)}
+        {m.attachments?.map((a, i) => <AttachmentView key={a.id || i} a={a} onOpen={onOpenPhoto} />)}
         {reactions.size > 0 && (
           <div className="msg-reactions">
             {[...reactions].map(([key, r]) => (

@@ -17,7 +17,7 @@ export function useEscape(onEscape: (() => void) | null) {
       taken =
         e.isComposing ||
         e.keyCode === 229 ||
-        !!document.querySelector('.popover-card, .modal-backdrop') ||
+        !!document.querySelector('.popover-card, .modal-backdrop, dialog[open]') ||
         (!!field && !field.closest('.msg-composer, .cm-editor'));
     };
     const after = (e: KeyboardEvent) => {
