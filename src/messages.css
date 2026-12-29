@@ -70,6 +70,8 @@
 .msg-head .msg-back { display: none; }
 .msg-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; }
 .msg-scroll > div { padding: 12px 0 24px; }
+.msg-rows { padding: 0 0 24px; box-sizing: content-box; }
+.home-messages .msg-rows { padding-bottom: 0; }
 /* Only shows when loading takes long enough to notice. */
 .msg-loading { animation: msg-appear 0s 400ms both; }
 @keyframes msg-appear { from { visibility: hidden; } }
